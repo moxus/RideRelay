@@ -2,13 +2,15 @@ import { resolveLanguage, translate } from "../shared/i18n.js";
 import { createApplication } from "../shared/application.ts";
 import { parseArguments } from "../shared/arguments.ts";
 import { notify } from "../shared/native.ts";
-import type { ActivityStatus } from "../../packages/contracts/mod.ts";
+import { createNotifier } from "./notifications.ts";
 import { createHandler } from "./server.ts";
 
 const { options } = parseArguments(Deno.args);
 const port = Number(options.port ?? 4187);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) {
-  throw new Error("Port muss zwischen 1024 und 65535 liegen.");
+  throw new Error(
+    translate(resolveLanguage(), "Port muss zwischen 1024 und 65535 liegen."),
+  );
 }
 const { garmin, service } = await createApplication({
   demo: options.demo === true,
@@ -20,44 +22,16 @@ const server = Deno.serve({
   port,
   signal: controller.signal,
 }, createHandler(service, garmin));
-const watching = service.watch(controller.signal).catch((e) =>
-  console.error(
-    e instanceof Error ? e.message : "Ordnerüberwachung fehlgeschlagen.",
-  )
-);
-let seen: Map<string, ActivityStatus> | undefined;
+const watching = service.watch(controller.signal);
+const announce = createNotifier(notify);
 let notifying = false;
 const notifications = setInterval(async () => {
   if (notifying) return;
   notifying = true;
   try {
-    const state = await service.snapshot();
-    const language = resolveLanguage(state.settings.language);
-    for (const activity of state.activities) {
-      if (!seen || seen.get(activity.id) === activity.status) continue;
-      if (activity.status === "synced" && state.settings.notifySuccess) {
-        notify(
-          "RideRelay",
-          translate(language, "{ride} wurde übertragen.", {
-            ride: activity.name,
-          }),
-        );
-      }
-      if (
-        ["failed", "uncertain"].includes(activity.status) &&
-        state.settings.notifyFailure
-      ) {
-        notify(
-          "RideRelay",
-          translate(language, "{ride}: Bitte den Status prüfen.", {
-            ride: activity.name,
-          }),
-        );
-      }
-    }
-    seen = new Map(state.activities.map((a) => [a.id, a.status]));
+    announce(await service.snapshot());
   } catch {
-    /* Shutdown may close the database. */
+    // The interface polls the same snapshot and shows this error to the user.
   } finally {
     notifying = false;
   }

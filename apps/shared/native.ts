@@ -77,13 +77,21 @@ export async function openExternal(value: string, kind: "file" | "garmin") {
   if (!(await cmd.output()).success) throw new Error("Öffnen fehlgeschlagen.");
 }
 
-export function notify(title: string, body: string) {
+export async function notify(title: string, body: string): Promise<void> {
+  // Only the packaged desktop runtime provides this API.
   const DesktopNotification = (globalThis as unknown as {
-    Notification?: new (title: string, options: { body: string }) => unknown;
+    Notification?: {
+      new (title: string, options: { body: string }): unknown;
+      permission: string;
+      requestPermission(): Promise<string>;
+    };
   }).Notification;
-  if (DesktopNotification) {
-    try {
-      new DesktopNotification(title, { body });
-    } catch { /* App still reports status in its UI. */ }
-  }
+  if (!DesktopNotification) return;
+  try {
+    if (
+      DesktopNotification.permission !== "granted" &&
+      await DesktopNotification.requestPermission() === "denied"
+    ) return;
+    new DesktopNotification(title, { body });
+  } catch { /* App still reports status in its UI. */ }
 }

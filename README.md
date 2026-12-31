@@ -91,8 +91,9 @@ The workspace contains `packages/core`, `packages/garmin`, `packages/contracts`,
 `apps/shared`, `apps/cli` and `apps/desktop`. The API listens on loopback only
 and uses origin/host checks and a custom request header to block requests from
 other websites. FFI access is required for the native credential store. Desktop
-helpers use subprocesses for folder selection, opening files and links, and
-notifications.
+helpers use subprocesses for folder selection and for opening files and links.
+Notifications use the desktop runtime and ask for permission the first time one
+is shown; they are not available when running from source in the browser.
 
 Automated tests cover FIT parsing, backups, persistence, deduplication,
 concurrent uploads, Garmin authentication and error handling, local API access
