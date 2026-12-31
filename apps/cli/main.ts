@@ -11,7 +11,7 @@ import type { Language } from "../../packages/contracts/mod.ts";
 import { createApplication } from "../shared/application.ts";
 import { parseArguments } from "../shared/arguments.ts";
 import { createPrompt } from "../shared/prompt.ts";
-import type { Activity } from "../../packages/contracts/mod.ts";
+import type { Activity, Problem } from "../../packages/contracts/mod.ts";
 
 let language = resolveLanguage();
 const t = (message: string) => translate(language, message);
@@ -99,10 +99,19 @@ export async function main(args: string[]) {
       );
     }
   };
-  const reportProblems = async () => {
+  // Exit codes are a contract with scripts: most problems are only reported.
+  const reportProblems = async (
+    fails: (problem: Problem) => boolean = () => false,
+  ) => {
     for (const problem of (await service.snapshot()).problems) {
       console.error(problemText(language, problem));
-      Deno.exitCode = 1;
+      if (fails(problem)) Deno.exitCode = 1;
+    }
+  };
+  const unreadable = (problem: Problem) => problem.unreadable === true;
+  const reportUnknownId = (items: Activity[], id?: string) => {
+    if (id && !items.some((item) => item.id === id)) {
+      console.error(t("Aktivität nicht gefunden."));
     }
   };
   try {
@@ -145,25 +154,39 @@ export async function main(args: string[]) {
           }),
         );
         break;
-      case "reconcile":
-        rides(await service.reconcile(options.id as string | undefined));
+      case "reconcile": {
+        const id = options.id as string | undefined;
+        const result = await service.reconcile(id);
+        rides(result);
+        reportUnknownId(result, id);
         await reportProblems();
         break;
+      }
       case "scan":
         rides(await service.scan());
-        await reportProblems();
+        await reportProblems(unreadable);
         break;
       case "sync": {
-        const scanned = await service.scan();
+        let result = await service.scan();
         const id = options.id as string | undefined;
-        if (id && !scanned.some((a) => a.id === id)) {
-          throw new Error("Aktivität nicht gefunden.");
+        if (!options["dry-run"]) {
+          try {
+            result = await service.sync(id, {
+              resendUncertain: options["resend-uncertain"] === true,
+            });
+          } catch (e) {
+            // The run ended early: still list the rides and what was synced.
+            if (!(e as { account?: boolean }).account) throw e;
+            result = (await service.snapshot()).activities;
+            console.error(t((e as Error).message));
+            Deno.exitCode = 1;
+          }
         }
-        const result = options["dry-run"] ? scanned : await service.sync(id, {
-          resendUncertain: options["resend-uncertain"] === true,
-        });
         rides(result);
-        await reportProblems();
+        reportUnknownId(result, id);
+        await reportProblems((problem) =>
+          unreadable(problem) || !options["dry-run"] && !id
+        );
         if (
           !options["dry-run"] &&
           result.some((a) =>

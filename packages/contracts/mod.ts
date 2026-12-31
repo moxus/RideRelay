@@ -70,6 +70,8 @@ export interface Problem {
   /** Public German message, also the translation ID. */
   message: string;
   detail: string | null;
+  /** The source folder or one of its files could not be read. */
+  unreadable?: true;
 }
 export interface Snapshot {
   settings: Settings;

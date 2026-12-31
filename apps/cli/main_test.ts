@@ -1,4 +1,5 @@
 import { main } from "./main.ts";
+import { syntheticFit } from "../../packages/core/fixtures.ts";
 import { join } from "node:path";
 Deno.test("CLI language override, persisted preference and machine-readable output", async () => {
   const dir = await Deno.makeTempDir();
@@ -59,21 +60,40 @@ async function demo(dir: string, ...args: string[]) {
   Deno.exitCode = 0;
   return { out: out.join("\n"), err: err.join("\n"), thrown, exitCode };
 }
-Deno.test("CLI rejects unknown IDs and an unspecific resend", async () => {
+Deno.test("CLI reports unknown IDs without failing and rejects an unspecific resend", async () => {
   const dir = await Deno.makeTempDir();
   try {
-    for (
-      const [args, expected] of [
-        [["reconcile", "--id", "missing"], "Aktivität nicht gefunden."],
-        [["sync", "--dry-run", "--id", "missing"], "Aktivität nicht gefunden."],
-        [
-          ["sync", "--resend-uncertain"],
-          "Eine unklare Übertragung kann nur einzeln wiederholt werden.",
-        ],
-      ] as const
-    ) {
-      const { thrown } = await demo(dir, ...args);
-      if (thrown !== expected) throw new Error(`${args.join(" ")}: ${thrown}`);
+    await demo(dir, "scan");
+    for (const args of [["reconcile"], ["sync", "--dry-run"]]) {
+      const result = await demo(dir, ...args, "--id", "missing", "--json");
+      if (
+        result.exitCode || result.thrown || !JSON.parse(result.out).length ||
+        !result.err
+      ) throw new Error(`${args.join(" ")}: ${JSON.stringify(result)}`);
+    }
+    const { thrown } = await demo(dir, "sync", "--resend-uncertain");
+    if (
+      thrown !== "Eine unklare Übertragung kann nur einzeln wiederholt werden."
+    ) throw new Error(thrown);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+Deno.test("CLI reports a failed backup without changing the exit code of a scan", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    await demo(dir, "scan");
+    await Deno.rename(join(dir, "backups"), join(dir, "moved"));
+    await Deno.writeTextFile(join(dir, "backups"), "not a folder");
+    await Deno.writeFile(
+      join(dir, "sample-rides", "new.fit"),
+      syntheticFit(new Date("2026-09-20T08:00:00Z")),
+    );
+    for (const args of [["scan"], ["sync", "--dry-run"], ["status"]]) {
+      const { exitCode, thrown, err } = await demo(dir, ...args);
+      if (exitCode || thrown || args[0] !== "status" && !err) {
+        throw new Error(JSON.stringify({ args, exitCode, thrown, err }));
+      }
     }
   } finally {
     await Deno.remove(dir, { recursive: true });

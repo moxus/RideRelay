@@ -33,6 +33,11 @@ function mock(
     done: () => assert(count === handlers.length, "Unexpected request count"),
   };
 }
+/** The query before each upload; its status does not matter. */
+const reachable = (url: string, init: RequestInit) => {
+  assert(!url.includes("upload") && !init.method && !init.body);
+  return json({}, 404);
+};
 async function rejects(operation: () => Promise<unknown>, code: string) {
   try {
     await operation();
@@ -204,7 +209,7 @@ Deno.test("read-only profile can recover from unauthorized once", async () => {
 Deno.test("upload sends FIT multipart and returns confirmed Garmin id", async () => {
   const store = new MemoryTokenStore();
   await store.save(stored);
-  const http = mock([async (url, init) => {
+  const http = mock([reachable, async (url, init) => {
     assert(
       url === "https://connectapi.garmin.com/upload-service/upload" &&
         init.method === "POST",
@@ -260,7 +265,7 @@ Deno.test("upload duplicate, rejection, and ambiguity are distinguished without 
   for (const [response, expected] of cases) {
     const store = new MemoryTokenStore();
     await store.save(stored);
-    const http = mock([response]);
+    const http = mock([reachable, response]);
     const client = new GarminClient(store, { fetch: http.fetch, now: () => 0 });
     if (expected === "duplicate") {
       assert((await client.upload(new Uint8Array([1]), "a.fit")).duplicate);
@@ -273,6 +278,22 @@ Deno.test("upload duplicate, rejection, and ambiguity are distinguished without 
     }
     http.done();
   }
+});
+
+Deno.test("an unreachable Garmin is noticed before anything is sent", async () => {
+  const store = new MemoryTokenStore();
+  await store.save(stored);
+  const http = mock([(url) => {
+    assert(!url.includes("upload"));
+    throw new TypeError("synthetic dns failure");
+  }]);
+  const client = new GarminClient(store, { fetch: http.fetch, now: () => 0 });
+  const error = await rejects(
+    () => client.upload(new Uint8Array([1]), "a.fit"),
+    "NETWORK",
+  );
+  assert(error.definite && error.account);
+  http.done();
 });
 
 Deno.test("logout removes session and prevents network upload", async () => {
@@ -350,6 +371,7 @@ Deno.test("unauthorized upload renews the session and is sent again once", async
     const store = new MemoryTokenStore();
     await store.save(stored);
     const http = mock([
+      reachable,
       () => json({}, 401),
       () => json(tokenResponse),
       (_, init) => {
@@ -372,7 +394,11 @@ Deno.test("unauthorized upload renews the session and is sent again once", async
 Deno.test("unauthorized upload with a rejected renewal ends the session", async () => {
   const store = new MemoryTokenStore();
   await store.save(stored);
-  const http = mock([() => json({}, 401), () => json({}, 400)]);
+  const http = mock([
+    reachable,
+    () => json({}, 401),
+    () => json({}, 400),
+  ]);
   const client = new GarminClient(store, { fetch: http.fetch, now: () => 0 });
   await rejects(() => client.upload(new Uint8Array([1]), "a.fit"), "AUTH");
   assert(!await client.connected());

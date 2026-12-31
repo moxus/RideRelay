@@ -376,6 +376,15 @@ export class GarminClient implements GarminAdapter {
         body,
       }, true);
     };
+    // A lost upload stays unknown, a lost query does not: ask first, so that an
+    // unreachable Garmin leaves the ride unsent. Any answer proves the connection.
+    const { accessToken } = await this.#tokens();
+    await this.#request(
+      `${API}/userprofile-service/socialProfile`,
+      {
+        headers: { ...MOBILE_HEADERS, authorization: `Bearer ${accessToken}` },
+      },
+    );
     let response = await request();
     // Unauthorized means the file was not accepted, so sending it again is safe.
     if (response.status === 401) response = await request(true);

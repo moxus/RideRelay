@@ -200,6 +200,7 @@ export async function createSyncService(
         message:
           "Der MyWhoosh-Ordner konnte nicht gelesen werden. Bitte die Zugriffsrechte prüfen.",
         detail: detailOf(e),
+        unreadable: true,
       });
       return null;
     }
@@ -227,11 +228,6 @@ export async function createSyncService(
       status: row.status,
       attempts: Number(row.attempts),
     }));
-  }
-  function requireActivity(id?: string) {
-    if (id && !db.prepare("SELECT id FROM activities WHERE id=?").get(id)) {
-      throw new Error("Aktivität nicht gefunden.");
-    }
   }
   /** Marks an uncertain ride as synced if Garmin already has it. */
   async function confirmRemote(a: Activity) {
@@ -323,6 +319,7 @@ export async function createSyncService(
               message:
                 "Eine Datei im MyWhoosh-Ordner konnte nicht gelesen werden. RideRelay versucht es erneut.",
               detail: detailOf(e),
+              unreadable: true,
             };
             continue;
           }
@@ -360,7 +357,7 @@ export async function createSyncService(
             a.backupPath = await storeBackup(bytes, hash, settings.backupDir);
           } catch (e) {
             // Not stored in history: the next scan simply tries again.
-            problem = {
+            problem ??= {
               message:
                 "Eine Fahrt konnte nicht gesichert werden. Bitte den Sicherungsordner prüfen. RideRelay versucht es erneut.",
               detail: detailOf(e),
@@ -416,7 +413,6 @@ export async function createSyncService(
     reconcile(id) {
       if (reconciliation) return reconciliation;
       reconciliation = (async () => {
-        requireActivity(id);
         const open = list().filter((a) =>
           a.status === "uncertain" && (!id || a.id === id)
         );
@@ -466,7 +462,6 @@ export async function createSyncService(
       if (!await options.garmin.connected()) {
         throw new Error("Bitte zuerst bei Garmin anmelden.");
       }
-      requireActivity(id);
       let attempted = false;
       for (const a of list().filter((a) => !id || a.id === id)) {
         // The person may have missed the ride: ask Garmin again, or stop here.

@@ -29,11 +29,11 @@ rejected request `{ definite: true }`; the ride fails with that cause and can be
 retried by ID. Adding `account: true` (sign-in, network, quota) leaves the ride
 unchanged, ends the run and rejects `sync`. Watch then waits 30 seconds,
 doubling up to five minutes, or resumes right after a new sign-in. A failed
-reconciliation is reported as a problem and changes no ride. Invalid discovered
-files cannot be retried. Watch polls every two seconds, survives failures and
-reports them as problems, picks up settings changes, always scans and uploads
-only when `autoSync` is enabled. Demo mode never uploads. Notifications are
-settings for the UI host to act upon.
+reconciliation is reported as a problem and changes no ride. Unknown IDs match
+nothing. Invalid discovered files cannot be retried. Watch polls every two
+seconds, survives failures and reports them as problems, picks up settings
+changes, always scans and uploads only when `autoSync` is enabled. Demo mode
+never uploads. Notifications are settings for the UI host to act upon.
 
 Tests use generated FIT files and temporary databases with no Garmin network:
 

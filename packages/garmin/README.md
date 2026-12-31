@@ -9,11 +9,12 @@ The mobile SSO login sends credentials directly to Garmin over HTTPS, supports
 MFA with an in-memory SSO cookie, then exchanges the service ticket at DI OAuth.
 Only access/refresh tokens, expiry and the public client identifier are
 persisted. Password, MFA and SSO cookies are not persisted. Refresh is
-serialized per client. Every request, including uploads, renews the session and
-is repeated once following a 401, because an unauthorized request was not
-accepted. Uploads never retry otherwise: network interruption, invalid
-confirmation and server errors are reported as uncertain, requiring
-reconciliation with Garmin before another try.
+serialized per client. A read-only query precedes every upload: if it gets no
+answer, nothing was sent and the ride stays ready. Every request, including
+uploads, renews the session and is repeated once following a 401, because an
+unauthorized request was not accepted. Uploads never retry otherwise: network
+interruption, invalid confirmation and server errors are reported as uncertain,
+requiring reconciliation with Garmin before another try.
 
 `OsTokenStore(account = "garmin", service = "RideRelay")` uses the macOS
 Keychain or Windows Credential Manager via Deno FFI. It requires `--allow-ffi`

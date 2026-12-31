@@ -1,5 +1,6 @@
 import { createSyncService } from "./mod.ts";
 import { syntheticFit } from "./fixtures.ts";
+import { GarminClient, MemoryTokenStore } from "../garmin/mod.ts";
 import type { GarminAdapter, SyncService } from "../contracts/mod.ts";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -568,17 +569,136 @@ Deno.test("missing backup never turns an uncertain upload into a plain failure",
     },
   ));
 
-Deno.test("unknown activity IDs are rejected", () =>
-  withService(accepted(), async (service) => {
-    equal(
-      await rejection(() => service.sync("missing")),
-      "Aktivität nicht gefunden.",
-    );
-    equal(
-      await rejection(() => service.reconcile("missing")),
-      "Aktivität nicht gefunden.",
-    );
+Deno.test("unknown activity IDs match nothing", () =>
+  withService(accepted(), async (service, source) => {
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    await service.scan();
+    for (
+      const rows of [
+        await service.sync("missing"),
+        await service.sync("missing", { resendUncertain: true }),
+        await service.reconcile("missing"),
+      ]
+    ) equal(rows.map((a) => a.status), ["ready"]);
   }));
+
+Deno.test("rides stay ready without a connection and are each sent once after it returns", async () => {
+  const store = new MemoryTokenStore();
+  await store.save({
+    accessToken: "synthetic",
+    refreshToken: "synthetic",
+    clientId: "synthetic",
+    expiresAt: Date.now() + 9e6,
+  });
+  let online = false;
+  let dropDuringUpload = false;
+  let uploads = 0;
+  const garmin = new GarminClient(store, {
+    fetch: ((url: string) => {
+      const upload = url.includes("upload-service");
+      if (online && upload) uploads++;
+      if (upload && dropDuringUpload) online = false;
+      if (!online) return Promise.reject(new TypeError("synthetic"));
+      if (!upload) return Promise.resolve(Response.json([]));
+      return Promise.resolve(Response.json({
+        detailedImportResult: { successes: [{ internalId: uploads }] },
+      }));
+    }) as typeof fetch,
+  });
+  const statuses = async (service: SyncService) =>
+    (await service.snapshot()).activities.map((a) => a.status).sort();
+  await withService(garmin, async (service, source) => {
+    for (const day of [10, 11, 12]) {
+      await Deno.writeFile(join(source, `${day}.fit`), ride(day));
+    }
+    await service.scan();
+    await rejection(() => service.sync());
+    equal(await statuses(service), ["ready", "ready", "ready"]);
+    equal(uploads, 0);
+    // Lost in the middle of one upload: only that ride is unknown.
+    online = dropDuringUpload = true;
+    await rejection(() => service.sync());
+    equal(await statuses(service), ["ready", "ready", "uncertain"]);
+    online = true;
+    dropDuringUpload = false;
+    await service.sync();
+    equal(await statuses(service), ["synced", "synced", "uncertain"]);
+    equal(uploads, 3);
+  });
+});
+
+Deno.test("data written by v0.1.0 is read unchanged", async () => {
+  const dir = await Deno.makeTempDir();
+  // Schema and settings exactly as v0.1.0 created them.
+  const db = new DatabaseSync(join(dir, "sync.sqlite"));
+  db.exec(
+    `CREATE TABLE activities (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL,
+    identity TEXT, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+    lease INTEGER NOT NULL DEFAULT 0, next_retry INTEGER NOT NULL DEFAULT 0,
+    payload TEXT NOT NULL);
+    CREATE INDEX activity_identity ON activities(identity);`,
+  );
+  const stored = ["ready", "synced", "duplicate", "failed", "uncertain"];
+  for (const [i, status] of stored.entries()) {
+    db.prepare(
+      "INSERT INTO activities(id,hash,identity,status,attempts,next_retry,payload) VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      status,
+      status,
+      status,
+      status,
+      i,
+      status === "failed" ? Number.MAX_SAFE_INTEGER - 1 : 0,
+      JSON.stringify({
+        id: status,
+        hash: status,
+        name: status,
+        sourcePath: "/synthetic/ride.fit",
+        backupPath: `/synthetic/${status}.fit`,
+        startedAt: `2026-09-1${i}T08:00:00.000Z`,
+        duration: 60,
+        distance: 1000,
+        avgPower: 150,
+        avgHeartRate: null,
+        avgCadence: null,
+        status,
+        attempts: i,
+        error: null,
+        garminId: status === "synced" ? "45" : null,
+        syncedAt: null,
+      }),
+    );
+  }
+  db.close();
+  const settings = {
+    sourceDir: join(dir, "source"),
+    backupDir: join(dir, "backup"),
+    autoSync: false,
+    notifySuccess: false,
+    notifyFailure: true,
+  };
+  await Deno.writeTextFile(
+    join(dir, "settings.json"),
+    JSON.stringify(settings),
+  );
+  const service = await createSyncService({ dataDir: dir, garmin: accepted() });
+  try {
+    await service.scan();
+    const state = await service.snapshot();
+    for (const [key, value] of Object.entries(settings)) {
+      equal(state.settings[key as keyof typeof settings], value);
+    }
+    equal(state.activities.length, stored.length);
+    for (const a of state.activities) {
+      equal([a.status, a.attempts], [a.id, stored.indexOf(a.id)]);
+      equal([a.name, a.backupPath], [a.id, `/synthetic/${a.id}.fit`]);
+      equal(a.garminId, a.id === "synced" ? "45" : null);
+    }
+  } finally {
+    service.close();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
 
 Deno.test("uncertain rides without a Garmin session are reported as unchecked", async () => {
   let connected = true;
