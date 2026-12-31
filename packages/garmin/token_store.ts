@@ -9,6 +9,7 @@ function openLibrary<const T extends Deno.ForeignLibraryInterface>(
   return { symbols: library.symbols, [Symbol.dispose]: () => library.close() };
 }
 
+const SERVICE = "RideRelay";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 function vaultError(): GarminError {
@@ -55,11 +56,7 @@ export class MemoryTokenStore implements TokenStore {
 
 /** Native OS vault. Requires --allow-ffi; no subprocesses, files or secret argv. */
 export class OsTokenStore implements TokenStore {
-  constructor(private account = "garmin", private service = "RideRelay") {
-    if (!account || !service || /\0/.test(account + service)) {
-      throw vaultError();
-    }
-  }
+  constructor(private account = "garmin") {}
   async #operate(
     operation: "load" | "save" | "clear",
     value?: SessionTokens,
@@ -146,7 +143,7 @@ export class OsTokenStore implements TokenStore {
         CFRelease: { parameters: ["pointer"], result: "void" },
       } as const,
     );
-    const service = encoder.encode(this.service),
+    const service = encoder.encode(SERVICE),
       account = encoder.encode(this.account);
     const size = new Uint32Array(1),
       data = new BigUint64Array(1),
@@ -234,7 +231,7 @@ export class OsTokenStore implements TokenStore {
     );
     const wide = (value: string) =>
       Uint16Array.from([...value.split("").map((c) => c.charCodeAt(0)), 0]);
-    const target = wide(`${this.service}/${this.account}`);
+    const target = wide(`${SERVICE}/${this.account}`);
     if (operation === "clear") {
       if (
         !advapi.symbols.CredDeleteW(target, 1, 0) &&

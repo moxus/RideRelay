@@ -26,6 +26,15 @@ export const english = {
     "Unclear uploads can only be checked after signing in to Garmin.",
   "Der MyWhoosh-Ordner konnte nicht gelesen werden. Bitte die Zugriffsrechte prüfen.":
     "The MyWhoosh folder could not be read. Please check its permissions.",
+  "Garmin hat die Anmeldung abgelehnt. Bitte E-Mail und Passwort prüfen.":
+    "Garmin refused the sign-in. Please check your email and password.",
+  "Dieser Datenordner enthält bereits echte Einstellungen oder Fahrten. Bitte für die Demo einen anderen Ordner angeben.":
+    "This data folder already contains real settings or rides. Please choose another folder for the demo.",
+  "Der MyWhoosh-Ordner wurde nicht gefunden.":
+    "The MyWhoosh folder was not found.",
+  "--{name} hat bei {command} keine Wirkung.":
+    "--{name} has no effect on {command}.",
+  "Datei nicht verwendbar": "File not usable",
   "Port muss zwischen 1024 und 65535 liegen.":
     "The port must be between 1024 and 65535.",
   "Der Abgleich mit Garmin ist fehlgeschlagen. Unklare Übertragungen bleiben unverändert.":
@@ -38,6 +47,8 @@ export const english = {
     "Result unclear. Please check Garmin Connect; no automatic retry.",
   "Unzulässiger Host.": "Host not allowed.",
   "Unzulässiger Zugriff.": "Access not allowed.",
+  "Bitte RideRelay über die Adresse öffnen, die beim Start im Terminal angezeigt wurde.":
+    "Please open RideRelay with the address shown in the terminal at startup.",
   "Methode nicht erlaubt.": "Method not allowed.",
   "JSON erforderlich.": "JSON required.",
   "Anfrage zu groß.": "Request too large.",
@@ -47,8 +58,8 @@ export const english = {
   "--{name} akzeptiert keinen Wert.": "--{name} does not accept a value.",
   "Wert für --{name} fehlt.": "Missing value for --{name}.",
   "Unbekannte Option: --{name}": "Unknown option: --{name}",
-  "RideRelay — MyWhoosh-Aktivitäten lokal sichern und zu Garmin übertragen.\n\nriderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch\nriderelay sync --id ID --resend-uncertain\nriderelay login | logout | settings [--source ORDNER] [--backup ORDNER]\n\n--language SPRACHE  auto, de oder en (settings speichert die Auswahl)\n--json             Maschinenlesbare Ausgabe\n--data-dir ORDNER  Separater Ordner für Einstellungen und Verlauf\n--demo             Isolierte Beispieldaten, keine Garmin-Uploads\n\nsync überträgt alle bereiten Aktivitäten. --dry-run liest und sichert nur.\n--resend-uncertain überträgt eine Fahrt mit unklarem Ergebnis erneut. Vorher in\nGarmin Connect prüfen, ob sie dort schon vorhanden ist.\nwatch synchronisiert neue Fahrten während der Prozess läuft (Strg+C beendet).\nPasswort und MFA werden ausschließlich interaktiv abgefragt.":
-    "RideRelay — Back up MyWhoosh activities locally and sync them to Garmin.\n\nriderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch\nriderelay sync --id ID --resend-uncertain\nriderelay login | logout | settings [--source FOLDER] [--backup FOLDER]\n\n--language LANGUAGE  auto, de or en (settings saves the preference)\n--json               Machine-readable output\n--data-dir FOLDER    Separate folder for settings and history\n--demo               Isolated sample data, no Garmin uploads\n\nsync uploads all ready activities. --dry-run only reads and backs up files.\n--resend-uncertain uploads a ride with an unclear result again. First check in\nGarmin Connect whether it is already there.\nwatch syncs new rides while running (Ctrl+C to stop).\nPassword and MFA are only requested interactively.",
+  "RideRelay — MyWhoosh-Aktivitäten lokal sichern und zu Garmin übertragen.\n\nriderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch\nriderelay sync --id ID --resend-uncertain\nriderelay login | logout | settings [--source ORDNER] [--backup ORDNER]\n\n--language SPRACHE  auto, de oder en (settings speichert die Auswahl)\n--json             Maschinenlesbare Ausgabe\n--data-dir ORDNER  Separater Ordner für Einstellungen und Verlauf\n--demo             Isolierte Beispieldaten, keine Garmin-Uploads\n\nsync überträgt alle bereiten Aktivitäten. --dry-run liest und sichert nur.\n--resend-uncertain überträgt eine Fahrt mit unklarem Ergebnis erneut. Vorher in\nGarmin Connect prüfen, ob sie dort schon vorhanden ist.\nwatch überträgt alle bereiten und neuen Fahrten, bis Strg+C beendet.\nPasswort und MFA werden ausschließlich interaktiv abgefragt.":
+    "RideRelay — Back up MyWhoosh activities locally and sync them to Garmin.\n\nriderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch\nriderelay sync --id ID --resend-uncertain\nriderelay login | logout | settings [--source FOLDER] [--backup FOLDER]\n\n--language LANGUAGE  auto, de or en (settings saves the preference)\n--json               Machine-readable output\n--data-dir FOLDER    Separate folder for settings and history\n--demo               Isolated sample data, no Garmin uploads\n\nsync uploads all ready activities. --dry-run only reads and backs up files.\n--resend-uncertain uploads a ride with an unclear result again. First check in\nGarmin Connect whether it is already there.\nwatch uploads all ready and new rides until Ctrl+C.\nPassword and MFA are only requested interactively.",
 
   "Bereit": "Ready",
   "Wird übertragen": "Syncing",
@@ -115,8 +126,11 @@ export const english = {
   "Benachrichtigungen": "Notifications",
   "Bei erfolgreichem Sync informieren": "Notify me after a successful sync",
   "Bei Problemen informieren": "Notify me about problems",
+  "Alle bereiten Fahrten automatisch übertragen, während RideRelay läuft":
+    "Sync all ready rides automatically while RideRelay is running",
   "Automatischer Sync, während RideRelay läuft":
     "Sync automatically while RideRelay is running",
+  "Während RideRelay läuft": "While RideRelay is running",
   "Originaldateien bleiben erhalten.": "Original files are preserved.",
   "Schalter werden automatisch gespeichert.":
     "Changes are saved automatically.",
@@ -153,7 +167,8 @@ export const english = {
   "Zum Inhalt": "Skip to content",
   "Hauptnavigation": "Main navigation",
   "Automatischer Sync": "Automatic sync",
-  "Während RideRelay läuft": "While RideRelay is running",
+  "Alle bereiten Fahrten, während RideRelay läuft":
+    "All ready rides, while RideRelay is running",
   "Demo · Beispieldaten": "Demo · Sample data",
   "RideRelay wird geladen …": "Loading RideRelay …",
   "Anmeldung schließen": "Close sign-in",
@@ -275,14 +290,21 @@ export function translate(language, message, values = {}) {
     (match, key) => String(values[key] ?? match),
   );
 }
+/** Such a file stays unusable; sending it again cannot help. */
+export function isUnusable({ status, error }) {
+  return status === "failed" && /^FIT-Datei /.test(error ?? "");
+}
 /** A duplicate without a sync time was only found locally, not on Garmin. */
-export function statusMessage({ status, syncedAt }) {
+export function statusMessage(activity) {
+  const { status, syncedAt } = activity;
   return {
     ready: "Bereit",
     syncing: "Wird übertragen",
     synced: "Synchronisiert",
     duplicate: syncedAt ? "Bereits bei Garmin" : "Doppelte Fahrt",
-    failed: "Übertragung fehlgeschlagen",
+    failed: isUnusable(activity)
+      ? "Datei nicht verwendbar"
+      : "Übertragung fehlgeschlagen",
     uncertain: "Status prüfen",
   }[status];
 }

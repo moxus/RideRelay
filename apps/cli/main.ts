@@ -31,8 +31,17 @@ riderelay login | logout | settings [--source ORDNER] [--backup ORDNER]
 sync überträgt alle bereiten Aktivitäten. --dry-run liest und sichert nur.
 --resend-uncertain überträgt eine Fahrt mit unklarem Ergebnis erneut. Vorher in
 Garmin Connect prüfen, ob sie dort schon vorhanden ist.
-watch synchronisiert neue Fahrten während der Prozess läuft (Strg+C beendet).
+watch überträgt alle bereiten und neuen Fahrten, bis Strg+C beendet.
 Passwort und MFA werden ausschließlich interaktiv abgefragt.`;
+/** Options that belong to single commands only. */
+const commandOptions: Record<string, string[]> = {
+  id: ["sync", "reconcile"],
+  "dry-run": ["sync"],
+  "resend-uncertain": ["sync"],
+  source: ["settings"],
+  backup: ["settings"],
+  port: [],
+};
 export async function main(args: string[]) {
   const { positional, options } = parseArguments(args);
   const command = positional[0] ?? "status";
@@ -71,6 +80,17 @@ export async function main(args: string[]) {
     ]
       .includes(command)
   ) throw new Error(t("Unbekannter Befehl. Hilfe: riderelay --help"));
+  for (const [name, commands] of Object.entries(commandOptions)) {
+    if (!(name in options) || commands.includes(command)) continue;
+    const message = translate(
+      language,
+      "--{name} hat bei {command} keine Wirkung.",
+      { name, command },
+    );
+    // Everything else is only pointed out, but never upload against a dry run.
+    if (command === "watch" && name === "dry-run") throw new Error(message);
+    console.error(message);
+  }
   const { garmin, service } = await createApplication({
     demo: options.demo === true,
     dataDir: options["data-dir"] as string | undefined,
@@ -114,6 +134,17 @@ export async function main(args: string[]) {
       console.error(t("Aktivität nicht gefunden."));
     }
   };
+  /** Not an error: a missing folder has always been accepted. */
+  const reportMissingSource = async () => {
+    const { sourceExists, settings, problems } = await service.snapshot();
+    if (!sourceExists && !problems.some(unreadable)) {
+      console.error(
+        `${
+          t("Der MyWhoosh-Ordner wurde nicht gefunden.")
+        } ${settings.sourceDir}`,
+      );
+    }
+  };
   try {
     switch (command) {
       case "login": {
@@ -153,6 +184,7 @@ export async function main(args: string[]) {
             ...(options.backup ? { backupDir: String(options.backup) } : {}),
           }),
         );
+        if (options.source) await reportMissingSource();
         break;
       case "reconcile": {
         const id = options.id as string | undefined;
@@ -164,6 +196,7 @@ export async function main(args: string[]) {
       }
       case "scan":
         rides(await service.scan());
+        await reportMissingSource();
         await reportProblems(unreadable);
         break;
       case "sync": {
@@ -184,6 +217,7 @@ export async function main(args: string[]) {
         }
         rides(result);
         reportUnknownId(result, id);
+        await reportMissingSource();
         await reportProblems((problem) =>
           unreadable(problem) || !options["dry-run"] && !id
         );
@@ -204,6 +238,7 @@ export async function main(args: string[]) {
         const stop = () => controller.abort();
         Deno.addSignalListener("SIGINT", stop);
         print(t("RideRelay beobachtet den Quellordner. Strg+C beendet."));
+        await reportMissingSource();
         try {
           await service.watch(controller.signal, {
             alwaysSync: true,

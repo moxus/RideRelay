@@ -120,3 +120,69 @@ Deno.test("CLI reports files it could not read and exits with an error", async (
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("CLI points out options without effect and never uploads against a dry run", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const { err, exitCode, thrown, out } = await demo(
+      dir,
+      "sync",
+      "--dry-run",
+      "--json",
+      "--source",
+      join(dir, "other"),
+    );
+    if (
+      exitCode || thrown || !JSON.parse(out).length ||
+      err !== "--source has no effect on sync."
+    ) throw new Error(JSON.stringify({ err, exitCode, thrown }));
+    const watch = await demo(dir, "watch", "--dry-run");
+    if (watch.thrown !== "--dry-run has no effect on watch.") {
+      throw new Error(JSON.stringify(watch));
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+Deno.test("CLI names a missing source folder without failing", async () => {
+  const dir = await Deno.makeTempDir();
+  const readDir = Deno.readDir;
+  const source = join(dir, "sample-rides");
+  try {
+    await demo(dir, "scan");
+    Deno.readDir = (path) => {
+      if (path === source) throw new Deno.errors.NotFound();
+      return readDir(path);
+    };
+    for (const args of [["scan"], ["sync", "--dry-run"]]) {
+      const { err, exitCode, thrown } = await demo(dir, ...args);
+      if (
+        exitCode || thrown ||
+        err !== `The MyWhoosh folder was not found. ${source}`
+      ) throw new Error(JSON.stringify({ args, err, exitCode, thrown }));
+    }
+    Deno.readDir = readDir;
+    const missing = join(dir, "missing");
+    const settings = await demo(dir, "settings", "--source", missing);
+    if (settings.exitCode || !settings.err.includes(missing)) {
+      throw new Error(JSON.stringify(settings));
+    }
+  } finally {
+    Deno.readDir = readDir;
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+Deno.test("the demo never takes over a folder with real data", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const settings = join(dir, "settings.json");
+    const real = JSON.stringify({ language: "en", sourceDir: "/real" });
+    await Deno.writeTextFile(settings, real);
+    const { thrown } = await demo(dir, "status");
+    if (!thrown || await Deno.readTextFile(settings) !== real) {
+      throw new Error(thrown || "Real settings were replaced");
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

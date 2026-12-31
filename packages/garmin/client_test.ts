@@ -274,7 +274,7 @@ Deno.test("upload duplicate, rejection, and ambiguity are distinguished without 
         () => client.upload(new Uint8Array([1]), "a.fit"),
         expected,
       );
-      assert(error.uncertain === (expected === "UNCERTAIN"));
+      assert(error.definite !== (expected === "UNCERTAIN"));
     }
     http.done();
   }
@@ -411,5 +411,25 @@ Deno.test("only failures of the file itself count against a ride", () => {
   }
   for (const code of ["REJECTED", "UNCERTAIN"] as const) {
     assert(!new GarminError(code, "").account, code);
+  }
+});
+
+Deno.test("a refused sign-in points to email and password", async () => {
+  for (
+    const response of [
+      () => json({}, 401),
+      () => json({ responseStatus: { type: "INVALID_USERNAME_PASSWORD" } }),
+    ]
+  ) {
+    const http = mock([response]);
+    const client = new GarminClient(new MemoryTokenStore(), {
+      fetch: http.fetch,
+    });
+    const error = await rejects(
+      () => client.login("a", "synthetic-secret", () => Promise.resolve("")),
+      "AUTH",
+    );
+    assert(error.message.includes("E-Mail und Passwort"), error.message);
+    http.done();
   }
 });

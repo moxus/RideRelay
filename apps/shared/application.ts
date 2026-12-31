@@ -27,6 +27,11 @@ class DemoGarmin implements GarminAdapter {
     return Promise.resolve({ duplicate: false, activityId: null });
   }
 }
+const exists = (path: string) =>
+  Deno.stat(path).then(() => true, (e) => {
+    if (e instanceof Deno.errors.NotFound) return false;
+    throw e;
+  });
 export async function createApplication(
   options: { demo?: boolean; dataDir?: string },
 ): Promise<{ garmin: GarminAdapter; service: SyncService }> {
@@ -42,6 +47,16 @@ export async function createApplication(
   const dataDir = resolve(options.dataDir ?? ".local/demo");
   const sourceDir = join(dataDir, "sample-rides");
   const backupDir = join(dataDir, "backups");
+  // The demo resets the folders and adds rides: never do that to real data.
+  if (!await exists(sourceDir)) {
+    for (const name of ["settings.json", "sync.sqlite"]) {
+      if (await exists(join(dataDir, name))) {
+        throw new Error(
+          "Dieser Datenordner enthält bereits echte Einstellungen oder Fahrten. Bitte für die Demo einen anderen Ordner angeben.",
+        );
+      }
+    }
+  }
   await Deno.mkdir(sourceDir, { recursive: true });
   const seed = await createSyncService({ garmin, dataDir });
   try {

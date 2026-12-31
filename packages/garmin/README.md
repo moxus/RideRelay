@@ -16,13 +16,13 @@ unauthorized request was not accepted. Uploads never retry otherwise: network
 interruption, invalid confirmation and server errors are reported as uncertain,
 requiring reconciliation with Garmin before another try.
 
-`OsTokenStore(account = "garmin", service = "RideRelay")` uses the macOS
-Keychain or Windows Credential Manager via Deno FFI. It requires `--allow-ffi`
-(Deno's unsafe pointer APIs require the unscoped permission). There is no
-plaintext fallback. `MemoryTokenStore` is explicitly for ephemeral sessions and
-tests. Both native vaults are tested with disposable synthetic credentials;
-Windows is covered by GitHub Actions. The Windows credential blob limit is 2560
-bytes. Linux is explicitly unsupported for persistent credentials.
+`OsTokenStore(account = "garmin")` uses the macOS Keychain or Windows Credential
+Manager via Deno FFI. It requires `--allow-ffi` (Deno's unsafe pointer APIs
+require the unscoped permission). There is no plaintext fallback.
+`MemoryTokenStore` is explicitly for ephemeral sessions and tests. Both native
+vaults are tested with disposable synthetic credentials; Windows is covered by
+GitHub Actions. The Windows credential blob limit is 2560 bytes. Linux is
+explicitly unsupported for persistent credentials.
 
 Run:
 

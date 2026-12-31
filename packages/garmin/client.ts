@@ -39,6 +39,13 @@ function authError(): GarminError {
     "Garmin-Anmeldung erforderlich. Bitte erneut anmelden.",
   );
 }
+/** Garmin also refuses locked accounts this way, so name no single cause. */
+function refused(): GarminError {
+  return new GarminError(
+    "AUTH",
+    "Garmin hat die Anmeldung abgelehnt. Bitte E-Mail und Passwort prüfen.",
+  );
+}
 function uncertain(): GarminError {
   return new GarminError(
     "UNCERTAIN",
@@ -95,7 +102,7 @@ export class GarminClient implements GarminAdapter {
       clearTimeout(timer);
     }
   }
-  #requireOk(status: number, mfa = false) {
+  #requireOk(status: number, refusal = authError()) {
     if (status >= 200 && status < 300) return;
     if (status === 429) {
       throw new GarminError(
@@ -106,12 +113,7 @@ export class GarminClient implements GarminAdapter {
     if (status >= 500) {
       throw new GarminError("NETWORK", "Garmin ist momentan nicht verfügbar.");
     }
-    throw mfa
-      ? new GarminError(
-        "MFA",
-        "Garmin hat den Bestätigungscode nicht akzeptiert.",
-      )
-      : authError();
+    throw refusal;
   }
   async #exchange(
     fields: Record<string, string>,
@@ -158,7 +160,12 @@ export class GarminClient implements GarminAdapter {
     mfa: () => Promise<string>,
   ): Promise<void> {
     return this.#exclusive(async () => {
-      if (!email.trim() || !password) throw authError();
+      if (!email.trim() || !password) {
+        throw new GarminError(
+          "AUTH",
+          "E-Mail und Passwort sind erforderlich.",
+        );
+      }
       const query = new URLSearchParams({
         clientId: "GCM_IOS_DARK",
         locale: "en-US",
@@ -181,7 +188,7 @@ export class GarminClient implements GarminAdapter {
           captchaToken: "",
         }),
       });
-      this.#requireOk(response.status);
+      this.#requireOk(response.status, refused());
       let serviceTicket = ticket(response.data);
       if (!serviceTicket) {
         const status = object(response.data.responseStatus).type ??
@@ -189,7 +196,7 @@ export class GarminClient implements GarminAdapter {
         const needsMfa = response.data.mfaRequired === true ||
           response.data.mfa_required === true || status === "MFA_REQUIRED" ||
           status === "MFA";
-        if (!needsMfa) throw authError();
+        if (!needsMfa) throw refused();
         const code = (await mfa()).trim();
         if (!code) {
           throw new GarminError(
@@ -215,7 +222,13 @@ export class GarminClient implements GarminAdapter {
             }),
           },
         );
-        this.#requireOk(verified.status, true);
+        this.#requireOk(
+          verified.status,
+          new GarminError(
+            "MFA",
+            "Garmin hat den Bestätigungscode nicht akzeptiert.",
+          ),
+        );
         serviceTicket = ticket(verified.data);
         if (!serviceTicket) {
           throw new GarminError(
@@ -361,7 +374,7 @@ export class GarminClient implements GarminAdapter {
       "file",
       new File(
         [new Uint8Array(bytes)],
-        filename.split(/[\\/]/).pop() || "activity.fit",
+        filename.split(/[\\/]/).pop()!,
         { type: "application/octet-stream" },
       ),
     );
