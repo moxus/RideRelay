@@ -777,3 +777,81 @@ Deno.test("unreadable source folder is reported while the history stays availabl
       Deno.readDir = readDir;
     }
   }));
+
+Deno.test("history files are private to the user, also after an update", () =>
+  withService(accepted(), async (service, _source, dir) => {
+    if (Deno.build.os === "windows") return;
+    const files = ["", "-wal", "-shm"].map((s) => join(dir, `sync.sqlite${s}`));
+    const modes = async () =>
+      (await Promise.all(files.map((file) => Deno.stat(file))))
+        .map(({ mode }) => mode! & 0o777);
+    equal(await modes(), [0o600, 0o600, 0o600]);
+    for (const file of files) await Deno.chmod(file, 0o644);
+    const updated = await createSyncService({
+      dataDir: dir,
+      garmin: accepted(),
+    });
+    try {
+      equal(await modes(), [0o600, 0o600, 0o600]);
+      equal((await service.snapshot()).activities, []);
+    } finally {
+      updated.close();
+    }
+  }));
+
+for (const stop of ["the signal", "the setting"]) {
+  Deno.test(`watch ends between two rides when ${stop} says so`, async () => {
+    const controller = new AbortController();
+    let uploads = 0;
+    let halt = () => Promise.resolve();
+    await withService(
+      mock(async () => {
+        uploads++;
+        await halt();
+        return { duplicate: false, activityId: "45" };
+      }),
+      async (service, source) => {
+        halt = async () => {
+          if (stop === "the signal") controller.abort();
+          else await service.saveSettings({ autoSync: false });
+        };
+        for (const day of [10, 11, 12]) {
+          await Deno.writeFile(join(source, `${day}.fit`), ride(day));
+        }
+        await service.scan();
+        await service.saveSettings({ autoSync: true });
+        const watching = service.watch(controller.signal);
+        try {
+          await until(() => Promise.resolve(uploads > 0));
+          await new Promise((r) => setTimeout(r, 300));
+        } finally {
+          controller.abort();
+          await watching;
+        }
+        equal(uploads, 1);
+        equal(
+          (await service.snapshot()).activities.map((a) => a.status).sort(),
+          ["ready", "ready", "synced"],
+        );
+      },
+    );
+  });
+}
+
+Deno.test("known files are read again only after they changed", () =>
+  withService(accepted(), async (service, source) => {
+    const path = join(source, "ride.fit");
+    await Deno.writeFile(path, ride(10));
+    await service.scan();
+    await service.scan();
+    const restore = denyRead(path);
+    try {
+      equal((await service.scan()).length, 1);
+      equal((await service.snapshot()).problems, []);
+    } finally {
+      restore();
+    }
+    await Deno.writeFile(path, ride(11));
+    await Deno.utime(path, new Date(), new Date(Date.now() + 5000));
+    equal((await service.scan()).length, 2);
+  }));

@@ -92,13 +92,17 @@ export interface SyncService {
   /**
    * Uploads ready rides, or one ride by ID. `resendUncertain` also sends one ride
    * whose earlier outcome is unknown; only a person who checked Garmin may ask
-   * for it, never a background run.
+   * for it, never a background run. `proceed` is asked before each ride and ends
+   * the run once it returns false.
    */
   sync(
     id?: string,
-    options?: { resendUncertain?: boolean },
+    options?: { resendUncertain?: boolean; proceed?: () => Promise<boolean> },
   ): Promise<Activity[]>;
-  /** `alwaysSync` uploads new rides even while `autoSync` is off. */
+  /**
+   * Uploads all ready rides, earlier ones included. `alwaysSync` does so even
+   * while `autoSync` is off. Close the service only after this has ended.
+   */
   watch(
     signal: AbortSignal,
     options?: { alwaysSync?: boolean; onProblem?: (problem: Problem) => void },

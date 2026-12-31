@@ -166,7 +166,19 @@ export async function createSyncService(
       throw e;
     }
   };
-  const db = new DatabaseSync(join(dataDir, "sync.sqlite"));
+  const dbPath = join(dataDir, "sync.sqlite");
+  // SQLite gives new companion files the permissions of the database.
+  await Deno.writeFile(dbPath, new Uint8Array(), {
+    createNew: true,
+    mode: 0o600,
+  }).catch((e) => {
+    if (!(e instanceof Deno.errors.AlreadyExists)) throw e;
+  });
+  for (const suffix of ["", "-wal", "-shm"]) {
+    // Missing files and filesystems without permissions are both fine.
+    await Deno.chmod(dbPath + suffix, 0o600).catch(() => {});
+  }
+  const db = new DatabaseSync(dbPath);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS activities (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL,
     identity TEXT, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
@@ -174,7 +186,8 @@ export async function createSyncService(
     payload TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS activity_identity ON activities(identity);`);
   let scanning = false;
-  let closed = false;
+  /** Files already in the history, by path; unchanged ones need no new read. */
+  const settled = new Map<string, string>();
   let reconciliation: Promise<Activity[]> | undefined;
   let nextReconciliation = 0;
   const problems = new Map<"scan" | "reconcile" | "sync", Problem>();
@@ -302,8 +315,11 @@ export async function createSyncService(
           const path = join(settings.sourceDir, name);
           let bytes: Uint8Array;
           let modified: string;
+          let version: string;
           try {
             const first = await Deno.stat(path);
+            version = `${first.size}:${first.mtime?.getTime()}`;
+            if (settled.get(path) === version) continue;
             await pause(150);
             bytes = await Deno.readFile(path);
             const second = await Deno.stat(path);
@@ -329,7 +345,10 @@ export async function createSyncService(
             db.prepare(
               "SELECT id FROM activities WHERE hash=? AND NOT (status='failed' AND json_extract(payload,'$.backupPath') IS NULL)",
             ).get(hash)
-          ) continue;
+          ) {
+            settled.set(path, version);
+            continue;
+          }
           if (
             looksUnfinished(bytes) &&
             Math.abs(Date.now() - Date.parse(modified)) < WRITE_GRACE_MS
@@ -450,7 +469,7 @@ export async function createSyncService(
       });
       return reconciliation;
     },
-    async sync(id, { resendUncertain = false } = {}) {
+    async sync(id, { resendUncertain = false, proceed } = {}) {
       if (resendUncertain && !id) {
         throw new Error(
           "Eine unklare Übertragung kann nur einzeln wiederholt werden.",
@@ -464,6 +483,7 @@ export async function createSyncService(
       }
       let attempted = false;
       for (const a of list().filter((a) => !id || a.id === id)) {
+        if (proceed && !await proceed()) break;
         // The person may have missed the ride: ask Garmin again, or stop here.
         if (resendUncertain && a.status === "uncertain") await confirmRemote(a);
         // Uncertain outcomes are sent again only on explicit confirmation.
@@ -542,32 +562,30 @@ export async function createSyncService(
         step: "scan" | "reconcile" | "sync",
         work: () => Promise<unknown>,
       ) => {
-        if (signal.aborted || closed) return;
+        if (signal.aborted) return;
         try {
           await work();
         } catch (e) {
-          if (!closed) {
-            report(
-              step,
-              problemOf(
-                e,
-                "Die Überwachung ist gestört. RideRelay versucht es erneut.",
-              ),
-            );
-          }
+          report(
+            step,
+            problemOf(
+              e,
+              "Die Überwachung ist gestört. RideRelay versucht es erneut.",
+            ),
+          );
         }
       };
+      const wanted = async () =>
+        !signal.aborted && (alwaysSync || (await readSettings()).autoSync);
       let retryDelay = 0;
       let nextSync = 0;
-      while (!signal.aborted && !closed) {
+      while (!signal.aborted) {
         await guarded("scan", () => service.scan());
         await guarded("reconcile", async () => {
           if (Date.now() >= nextReconciliation) await service.reconcile();
         });
         await guarded("sync", async () => {
-          if (!alwaysSync && !(await readSettings()).autoSync) {
-            return report("sync");
-          }
+          if (!await wanted()) return report("sync");
           if (!await options.garmin.connected()) {
             retryDelay = nextSync = 0;
             return report("sync", {
@@ -577,7 +595,7 @@ export async function createSyncService(
           }
           if (Date.now() < nextSync) return;
           try {
-            await service.sync();
+            await service.sync(undefined, { proceed: wanted });
             retryDelay = nextSync = 0;
             report("sync");
           } catch (e) {
@@ -600,7 +618,6 @@ export async function createSyncService(
       }
     },
     close() {
-      closed = true;
       db.close();
     },
   };
