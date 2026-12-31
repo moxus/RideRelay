@@ -4,6 +4,7 @@ import { Decoder, Stream } from "@garmin/fitsdk";
 import type {
   Activity,
   GarminAdapter,
+  Problem,
   Settings,
   SyncService,
 } from "../contracts/mod.ts";
@@ -91,6 +92,46 @@ function summary(bytes: Uint8Array, fallback: string) {
   };
 }
 
+/** A writer may create the header first and add content or its size later. */
+function looksUnfinished(bytes: Uint8Array): boolean {
+  if (!bytes.length) return true;
+  const header = bytes[0];
+  if (header !== 12 && header !== 14) return false;
+  if (bytes.length < header) return true;
+  const size = new DataView(bytes.buffer, bytes.byteOffset).getUint32(4, true);
+  return size === 0 || bytes.length < header + size + 2;
+}
+const WRITE_GRACE_MS = 300_000;
+
+/** Stores the original bytes once under their hash and returns the path. */
+async function storeBackup(
+  bytes: Uint8Array,
+  hash: string,
+  dir: string,
+): Promise<string> {
+  await Deno.mkdir(dir, { recursive: true, mode: 0o700 });
+  const backup = join(dir, `${hash}.fit`);
+  const staging = join(dir, `.${hash}.${crypto.randomUUID()}.tmp`);
+  try {
+    await Deno.writeFile(staging, bytes, { createNew: true, mode: 0o400 });
+    // Publish complete bytes without replacing an existing immutable backup.
+    try {
+      await Deno.link(staging, backup);
+    } catch (e) {
+      if (!(e instanceof Deno.errors.AlreadyExists)) throw e;
+    }
+  } finally {
+    await Deno.remove(staging).catch((e) => {
+      if (!(e instanceof Deno.errors.NotFound)) throw e;
+    });
+  }
+  if (await digest(await Deno.readFile(backup)) !== hash) {
+    throw new Error("Sicherung stimmt nicht mit der Quelldatei überein.");
+  }
+  return backup;
+}
+const detailOf = (e: unknown) => e instanceof Error ? e.message : null;
+
 /** Settings and SQLite history are shared by CLI and desktop; original FIT bytes are never rewritten. */
 export async function createSyncService(
   options: { dataDir?: string; garmin: GarminAdapter; demo?: boolean },
@@ -120,6 +161,11 @@ export async function createSyncService(
   let closed = false;
   let reconciliation: Promise<Activity[]> | undefined;
   let nextReconciliation = 0;
+  const problems = new Map<"scan" | "reconcile" | "sync", Problem>();
+  function report(step: "scan" | "reconcile" | "sync", problem?: Problem) {
+    if (problem) problems.set(step, problem);
+    else problems.delete(step);
+  }
   function list(): Activity[] {
     // A crashed or timed-out upload cannot safely be replayed automatically.
     for (
@@ -153,6 +199,7 @@ export async function createSyncService(
         connected: await options.garmin.connected(),
         sourceExists: await exists(settings.sourceDir),
         scanning,
+        problems: [...problems.values()],
         demo: options.demo ?? false,
       };
     },
@@ -195,7 +242,11 @@ export async function createSyncService(
       scanning = true;
       try {
         const settings = await readSettings();
-        if (!await exists(settings.sourceDir)) return list();
+        let problem: Problem | undefined;
+        if (!await exists(settings.sourceDir)) {
+          report("scan");
+          return list();
+        }
         for await (const entry of Deno.readDir(settings.sourceDir)) {
           if (!entry.isFile || !entry.name.toLowerCase().endsWith(".fit")) {
             continue;
@@ -216,12 +267,24 @@ export async function createSyncService(
             modified = second.mtime?.toISOString() ?? new Date().toISOString();
           } catch (e) {
             if (e instanceof Deno.errors.NotFound) continue;
-            throw e;
-          }
-          const hash = await digest(bytes);
-          if (db.prepare("SELECT id FROM activities WHERE hash=?").get(hash)) {
+            problem = {
+              message:
+                "Eine Datei im MyWhoosh-Ordner konnte nicht gelesen werden. RideRelay versucht es erneut.",
+              detail: detailOf(e),
+            };
             continue;
           }
+          const hash = await digest(bytes);
+          // Entries without a backup were never uploaded and can be completed.
+          if (
+            db.prepare(
+              "SELECT id FROM activities WHERE hash=? AND NOT (status='failed' AND json_extract(payload,'$.backupPath') IS NULL)",
+            ).get(hash)
+          ) continue;
+          if (
+            looksUnfinished(bytes) &&
+            Math.abs(Date.now() - Date.parse(modified)) < WRITE_GRACE_MS
+          ) continue;
           const a: Activity = {
             id: hash,
             hash,
@@ -242,37 +305,17 @@ export async function createSyncService(
           };
           let identity: string | null = null;
           try {
-            await Deno.mkdir(settings.backupDir, {
-              recursive: true,
-              mode: 0o700,
-            });
-            const backup = join(settings.backupDir, `${hash}.fit`);
-            const staging = join(
-              settings.backupDir,
-              `.${hash}.${crypto.randomUUID()}.tmp`,
-            );
-            try {
-              await Deno.writeFile(staging, bytes, {
-                createNew: true,
-                mode: 0o400,
-              });
-              // Publish complete bytes without replacing an existing immutable backup.
-              try {
-                await Deno.link(staging, backup);
-              } catch (e) {
-                if (!(e instanceof Deno.errors.AlreadyExists)) throw e;
-              }
-            } finally {
-              await Deno.remove(staging).catch((e) => {
-                if (!(e instanceof Deno.errors.NotFound)) throw e;
-              });
-            }
-            if (await digest(await Deno.readFile(backup)) !== hash) {
-              throw new Error(
-                "Sicherung stimmt nicht mit der Quelldatei überein.",
-              );
-            }
-            a.backupPath = backup;
+            a.backupPath = await storeBackup(bytes, hash, settings.backupDir);
+          } catch (e) {
+            // Not stored in history: the next scan simply tries again.
+            problem = {
+              message:
+                "Eine Fahrt konnte nicht gesichert werden. Bitte den Sicherungsordner prüfen. RideRelay versucht es erneut.",
+              detail: detailOf(e),
+            };
+            continue;
+          }
+          try {
             const decoded = summary(bytes, modified);
             identity = decoded.identity;
             Object.assign(a, { ...decoded });
@@ -281,21 +324,23 @@ export async function createSyncService(
             a.status = "failed";
             a.error = e instanceof Error
               ? e.message
-              : "Datei konnte nicht gesichert oder gelesen werden.";
+              : "Datei konnte nicht gelesen werden.";
           }
           db.exec("BEGIN IMMEDIATE");
           try {
             if (
               identity &&
-              db.prepare("SELECT id FROM activities WHERE identity=?").get(
-                identity,
-              )
+              db.prepare("SELECT id FROM activities WHERE identity=? AND id<>?")
+                .get(identity, a.id)
             ) {
               a.status = "duplicate";
               a.error = "Diese Aktivität wurde bereits erkannt.";
             }
             db.prepare(
-              "INSERT OR IGNORE INTO activities(id,hash,identity,status,next_retry,payload) VALUES(?,?,?,?,?,?)",
+              `INSERT INTO activities(id,hash,identity,status,next_retry,payload) VALUES(?,?,?,?,?,?)
+              ON CONFLICT(id) DO UPDATE SET identity=excluded.identity,status=excluded.status,
+              next_retry=excluded.next_retry,payload=excluded.payload
+              WHERE status='failed' AND json_extract(payload,'$.backupPath') IS NULL`,
             ).run(
               a.id,
               hash,
@@ -310,6 +355,7 @@ export async function createSyncService(
             throw e;
           }
         }
+        report("scan", problem);
         return list();
       } finally {
         scanning = false;
@@ -411,12 +457,34 @@ export async function createSyncService(
       return attempted ? await service.reconcile(id) : list();
     },
     async watch(signal) {
+      const guarded = async (
+        step: "scan" | "reconcile" | "sync",
+        work: () => Promise<unknown>,
+      ) => {
+        if (signal.aborted || closed) return;
+        try {
+          await work();
+        } catch (e) {
+          if (!closed) {
+            report(step, {
+              message:
+                "Die Überwachung ist gestört. RideRelay versucht es erneut.",
+              detail: detailOf(e),
+            });
+          }
+        }
+      };
       while (!signal.aborted && !closed) {
-        await service.scan();
-        if (Date.now() >= nextReconciliation) await service.reconcile();
-        if (
-          (await readSettings()).autoSync && await options.garmin.connected()
-        ) await service.sync();
+        await guarded("scan", () => service.scan());
+        await guarded("reconcile", async () => {
+          if (Date.now() >= nextReconciliation) await service.reconcile();
+        });
+        await guarded("sync", async () => {
+          if (
+            (await readSettings()).autoSync && await options.garmin.connected()
+          ) await service.sync();
+          report("sync");
+        });
         await new Promise<void>((resolve) => {
           const done = () => {
             clearTimeout(timer);

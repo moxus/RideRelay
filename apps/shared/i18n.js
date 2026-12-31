@@ -13,8 +13,13 @@ export const english = {
     "The upload was interrupted. Please check Garmin Connect first.",
   "Sicherung stimmt nicht mit der Quelldatei überein.":
     "The backup does not match the source file.",
-  "Datei konnte nicht gesichert oder gelesen werden.":
-    "The file could not be backed up or read.",
+  "Datei konnte nicht gelesen werden.": "The file could not be read.",
+  "Eine Datei im MyWhoosh-Ordner konnte nicht gelesen werden. RideRelay versucht es erneut.":
+    "A file in the MyWhoosh folder could not be read. RideRelay will try again.",
+  "Eine Fahrt konnte nicht gesichert werden. Bitte den Sicherungsordner prüfen. RideRelay versucht es erneut.":
+    "A ride could not be backed up. Please check the backup folder. RideRelay will try again.",
+  "Die Überwachung ist gestört. RideRelay versucht es erneut.":
+    "Watching is disrupted. RideRelay will try again.",
   "Diese Aktivität wurde bereits erkannt.":
     "This activity has already been detected.",
   "Ergebnis unklar. Bitte Garmin Connect prüfen; keine automatische Wiederholung.":

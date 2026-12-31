@@ -13,18 +13,22 @@ Discovery waits for stable file size/modification time and backs up original
 bytes by SHA-256 before decoding. Atomic hard-link publication prevents two
 processes from observing a partial backup or overwriting an existing backup. The
 backup folder must support hard links (ordinary local macOS/Windows filesystems
-do). FIT signature, CRC and decoder errors are checked. No FIT fields are
-rewritten, so unknown and developer fields remain intact. Missing summary
-metrics stay null.
+do). Unreadable files and failed backups are reported as `snapshot().problems`,
+stay out of history and are retried by the next scan. A FIT file that is shorter
+than its header declares is treated as still being written until it has been
+unchanged for five minutes. FIT signature, CRC and decoder errors are checked.
+No FIT fields are rewritten, so unknown and developer fields remain intact.
+Missing summary metrics stay null.
 
 Exact hashes and session identity (start, sport, duration, distance) prevent
 repeated uploads. Unknown network outcomes become `uncertain` and are never
 replayed. Interrupted claims become uncertain after ten minutes. An adapter may
 mark a rejected request `{ definite: true, retryable: true }` for at most three
 automatic attempts with exponential delay. Definite errors can be retried by ID;
-invalid discovered files cannot. Watch polls every two seconds, picks up
-settings changes, always scans and uploads only when `autoSync` is enabled. Demo
-mode never uploads. Notifications are settings for the UI host to act upon.
+invalid discovered files cannot. Watch polls every two seconds, survives
+failures and reports them as problems, picks up settings changes, always scans
+and uploads only when `autoSync` is enabled. Demo mode never uploads.
+Notifications are settings for the UI host to act upon.
 
 Tests use generated FIT files and temporary databases with no Garmin network:
 

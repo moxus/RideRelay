@@ -60,12 +60,19 @@ export interface GarminAdapter {
     filename: string,
   ): Promise<{ duplicate: boolean; activityId: string | null }>;
 }
+/** A disturbance that belongs to no single activity; retried in the background. */
+export interface Problem {
+  /** Public German message, also the translation ID. */
+  message: string;
+  detail: string | null;
+}
 export interface Snapshot {
   settings: Settings;
   activities: Activity[];
   connected: boolean;
   sourceExists: boolean;
   scanning: boolean;
+  problems: Problem[];
   demo: boolean;
 }
 export interface SyncService {

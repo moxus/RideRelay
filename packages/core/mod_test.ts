@@ -1,7 +1,8 @@
 import { createSyncService } from "./mod.ts";
 import { syntheticFit } from "./fixtures.ts";
-import type { GarminAdapter } from "../contracts/mod.ts";
+import type { GarminAdapter, SyncService } from "../contracts/mod.ts";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 function equal(a: unknown, b: unknown) {
   if (JSON.stringify(a) !== JSON.stringify(b)) {
     throw new Error(`Expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`);
@@ -238,3 +239,145 @@ Deno.test("legacy settings gain automatic language; explicit choice persists and
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+/** Runs one test against a fresh service with an empty source folder. */
+async function withService(
+  garmin: GarminAdapter,
+  work: (
+    service: SyncService,
+    source: string,
+    dir: string,
+  ) => Promise<void>,
+) {
+  const dir = await Deno.makeTempDir();
+  const service = await createSyncService({ dataDir: dir, garmin });
+  try {
+    const source = join(dir, "source");
+    await Deno.mkdir(source);
+    await service.saveSettings({ sourceDir: source });
+    await work(service, source, dir);
+  } finally {
+    service.close();
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+async function until(check: () => Promise<boolean>) {
+  for (let i = 0; i < 500; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error("Condition not reached");
+}
+/** Fails reads of one path with a permission error until restored. */
+function denyRead(blocked: string) {
+  const readFile = Deno.readFile;
+  Deno.readFile = (path, options) =>
+    path === blocked
+      ? Promise.reject(new Deno.errors.PermissionDenied("synthetic"))
+      : readFile(path, options);
+  return () => {
+    Deno.readFile = readFile;
+  };
+}
+const ride = (day: number) =>
+  syntheticFit(new Date(`2026-09-${day}T08:00:00Z`));
+const accepted = () =>
+  mock(() => Promise.resolve({ duplicate: false, activityId: "45" }));
+
+Deno.test("one unreadable file is reported and does not stop the others", () =>
+  withService(accepted(), async (service, source) => {
+    const blocked = join(source, "a.fit");
+    await Deno.writeFile(blocked, ride(10));
+    await Deno.writeFile(join(source, "b.fit"), ride(11));
+    const restore = denyRead(blocked);
+    try {
+      equal((await service.scan()).map((a) => a.name), ["b"]);
+      const { problems } = await service.snapshot();
+      equal(problems.length, 1);
+      equal(problems[0].detail?.includes("synthetic"), true);
+    } finally {
+      restore();
+    }
+    equal((await service.scan()).length, 2);
+    equal((await service.snapshot()).problems, []);
+  }));
+
+Deno.test("watch survives a failure, reports it and resumes", () =>
+  withService(accepted(), async (service, source) => {
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    const readDir = Deno.readDir;
+    Deno.readDir = () => {
+      throw new Deno.errors.PermissionDenied("synthetic");
+    };
+    const controller = new AbortController();
+    const watching = service.watch(controller.signal);
+    try {
+      await until(async () => (await service.snapshot()).problems.length === 1);
+      Deno.readDir = readDir;
+      await until(async () =>
+        (await service.snapshot()).activities.length === 1
+      );
+      await until(async () => (await service.snapshot()).problems.length === 0);
+    } finally {
+      Deno.readDir = readDir;
+      controller.abort();
+      await watching;
+    }
+  }));
+
+Deno.test("failed backup is retried by the next scan instead of blocking the ride", () =>
+  withService(accepted(), async (service, source, dir) => {
+    const blocker = join(dir, "unmounted");
+    await Deno.writeTextFile(blocker, "");
+    await service.saveSettings({ backupDir: join(blocker, "backups") });
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    equal((await service.scan()).length, 0);
+    equal((await service.snapshot()).problems.length, 1);
+    await Deno.remove(blocker);
+    const [a] = await service.scan();
+    equal(a.status, "ready");
+    equal((await service.snapshot()).problems, []);
+    equal((await service.sync())[0].status, "synced");
+  }));
+
+Deno.test("history entry stored without a backup by older versions recovers", () =>
+  withService(accepted(), async (service, source, dir) => {
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    const [a] = await service.scan();
+    await Deno.remove(a.backupPath!);
+    const db = new DatabaseSync(join(dir, "sync.sqlite"));
+    db.prepare(
+      "UPDATE activities SET status='failed',identity=NULL,next_retry=?,payload=? WHERE id=?",
+    ).run(
+      Number.MAX_SAFE_INTEGER,
+      JSON.stringify({ ...a, backupPath: null, status: "failed", error: "x" }),
+      a.id,
+    );
+    db.close();
+    const [recovered] = await service.scan();
+    equal(recovered.status, "ready");
+    equal(recovered.error, null);
+    equal((await Deno.readFile(recovered.backupPath!)).length > 0, true);
+  }));
+
+Deno.test("file still being written is awaited; an abandoned one is reported as damaged", () =>
+  withService(accepted(), async (service, source) => {
+    const path = join(source, "ride.fit");
+    const bytes = ride(10);
+    await Deno.writeFile(path, bytes.slice(0, 100));
+    equal((await service.scan()).length, 0);
+    const placeholderSize = bytes.slice();
+    placeholderSize.fill(0, 4, 8);
+    await Deno.writeFile(path, placeholderSize);
+    equal((await service.scan()).length, 0);
+    await Deno.writeFile(path, bytes);
+    equal((await service.scan()).map((a) => a.status), ["ready"]);
+    const abandoned = join(source, "old.fit");
+    await Deno.writeFile(abandoned, ride(11).slice(0, 100));
+    const past = new Date(Date.now() - 3_600_000);
+    await Deno.utime(abandoned, past, past);
+    equal(
+      (await service.scan()).filter((a) => a.status === "failed").length,
+      1,
+    );
+  }));
