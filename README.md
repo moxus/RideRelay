@@ -40,8 +40,8 @@ deno task build:desktop    # dist/RideRelay.app on macOS
 
 `deno desktop` is experimental. The browser version uses the same local server
 as the native app. Automatic desktop sync runs only while the app is open. The
-CLI `watch` command syncs independently of the desktop app's automatic sync
-toggle.
+CLI `watch` command uses the same loop but syncs independently of the desktop
+app's automatic sync toggle.
 
 ## Data and dependencies
 

@@ -192,20 +192,11 @@ export async function main(args: string[]) {
         Deno.addSignalListener("SIGINT", stop);
         print(t("RideRelay beobachtet den Quellordner. Strg+C beendet."));
         try {
-          while (!controller.signal.aborted) {
-            await service.scan();
-            if (await garmin.connected()) await service.sync();
-            await new Promise<void>((resolve) => {
-              const done = () => {
-                clearTimeout(timer);
-                controller.signal.removeEventListener("abort", done);
-                resolve();
-              };
-              const timer = setTimeout(done, 2000);
-              controller.signal.addEventListener("abort", done, { once: true });
-              if (controller.signal.aborted) done();
-            });
-          }
+          await service.watch(controller.signal, {
+            alwaysSync: true,
+            onProblem: (problem) =>
+              console.error(problemText(language, problem)),
+          });
         } finally {
           Deno.removeSignalListener("SIGINT", stop);
         }
