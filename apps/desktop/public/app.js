@@ -1,4 +1,11 @@
-import { localeFor, resolveLanguage, translate } from "/i18n.js";
+import {
+  localeFor,
+  problemText,
+  resolveLanguage,
+  statusMessage,
+  translate,
+} from "/i18n.js";
+import { loadState } from "/state.js";
 const $ = (selector) => document.querySelector(selector);
 const content = $("#content");
 const details = $("#details");
@@ -14,20 +21,14 @@ let lastMarkup = "";
 let authState = "idle";
 let authCancellation = Promise.resolve();
 let returnFocus = null;
+let confirmResend = false;
+let actionError = "";
 let lastDetails = "";
 let language = resolveLanguage("auto", navigator.language);
 let number = new Intl.NumberFormat(localeFor(language), {
   maximumFractionDigits: 2,
 });
 const t = (message, values) => translate(language, message, values);
-const statuses = () => ({
-  ready: t("Bereit"),
-  syncing: t("Wird übertragen"),
-  synced: t("Synchronisiert"),
-  duplicate: t("Bereits bei Garmin"),
-  failed: t("Übertragung fehlgeschlagen"),
-  uncertain: t("Status prüfen"),
-});
 const escape = (v) =>
   String(v ?? "").replace(
     /[&<>"']/g,
@@ -100,17 +101,20 @@ function notice(message, error = false) {
     }, 7000);
   }
 }
+/** Ongoing problems stay visible until the next status no longer has them. */
+function showProblems(problems) {
+  const text = problems.map((problem) => problemText(language, problem))
+    .join("\n");
+  if ($("#problems").textContent !== text) $("#problems").textContent = text;
+  $("#problems").hidden = !text;
+}
 async function refresh() {
-  const response = await fetch("/api/state", {
-    headers: { "X-RideRelay": "1" },
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    throw new Error(
-      t("RideRelay ist gerade nicht erreichbar. Bitte prüfe, ob die App läuft."),
-    );
+  try {
+    state = await loadState();
+  } catch (error) {
+    showProblems([{ message: error.message, detail: null }]);
+    return;
   }
-  state = await response.json();
   const nextLanguage = resolveLanguage(
     state.settings.language,
     navigator.language,
@@ -124,6 +128,7 @@ async function refresh() {
     lastRender = "";
     $("#notice").hidden = true;
   }
+  showProblems(state.problems);
   $("#autoSync").checked = state.settings.autoSync;
   $("#autoSync").disabled = pending;
   $("#demo").hidden = !state.demo;
@@ -143,34 +148,34 @@ async function refresh() {
 async function run(action, params = {}, success = "") {
   if (pending) return;
   pending = true;
+  $("#notice").hidden = true;
+  actionError = "";
   render();
   try {
     const result = await api(action, params);
     if (success) notice(success);
     return result;
   } catch (error) {
-    notice(t(error.message), true);
+    actionError = t(error.message);
+    notice(actionError, true);
   } finally {
     pending = false;
-    try {
-      await refresh();
-    } catch (error) {
-      notice(t(error.message), true);
-      render();
-    }
+    await refresh();
+    render();
   }
 }
 function status(activity) {
-  const name = activity.status;
+  const local = activity.status === "duplicate" && !activity.syncedAt;
+  const name = local ? "local-duplicate" : activity.status;
   return `<span class="status ${escape(name)}">${
     icon(
       ["synced", "duplicate"].includes(name)
         ? "check"
-        : ["failed", "uncertain"].includes(name)
+        : ["local-duplicate", "failed", "uncertain"].includes(name)
         ? "alert-circle"
         : "refresh",
     )
-  }<span>${escape(statuses()[name] || name)}</span></span>`;
+  }<span>${escape(t(statusMessage(activity)))}</span></span>`;
 }
 function metrics(a) {
   return `<div class="metrics">${
@@ -319,10 +324,10 @@ function folder(kind, title, description) {
       }${
         state.sourceExists
           ? t(
-            state.activities.length === 1
+            state.sourceFiles === 1
               ? "Ordner gefunden · {count} FIT-Datei erkannt"
               : "Ordner gefunden · {count} FIT-Dateien erkannt",
-            { count: state.activities.length },
+            { count: state.sourceFiles },
           )
           : t("Ordner noch nicht gefunden")
       }</div>`
@@ -439,6 +444,10 @@ function renderDetails() {
           t("Garmin hat die Übertragung nicht eindeutig bestätigt. Prüfe dein Garmin-Konto, bevor du diese Fahrt erneut überträgst. RideRelay startet keinen automatischen Wiederholungsversuch.")
         }</p>`
         : ""
+    }${
+      actionError
+        ? `<p class="detail-error" role="alert">${escape(actionError)}</p>`
+        : ""
     }<dl class="detail-list"><dt>${t("Ø Kadenz")}</dt><dd>${
       a.avgCadence == null
         ? t("Nicht vorhanden")
@@ -465,6 +474,22 @@ function renderDetails() {
             : t("Jetzt synchronisieren")
         }</button>`
         : ""
+    }${
+      a.status !== "uncertain"
+        ? ""
+        : confirmResend
+        ? `<p id="resend-question">${
+          t("Fehlt diese Fahrt in Garmin Connect wirklich? Sonst entsteht dort möglicherweise ein Duplikat.")
+        }</p><button class="primary" data-action="sync" data-resend data-id="${
+          escape(a.id)
+        }" aria-describedby="resend-question" ${
+          pending || !state.connected ? "disabled" : ""
+        }>${t("Ja, erneut übertragen")}</button><button data-cancel-resend>${
+          t("Abbrechen")
+        }</button>`
+        : `<button class="outline" data-confirm-resend ${
+          pending || !state.connected ? "disabled" : ""
+        }>${t("Erneut übertragen …")}</button>`
     }${
       a.backupPath
         ? `<button class="outline" data-action="openBackup" data-id="${
@@ -510,12 +535,22 @@ document.addEventListener("click", async (event) => {
   } else if (button.hasAttribute("data-login")) openLogin();
   else if (button.dataset.details) {
     selectedId = button.dataset.details;
+    confirmResend = false;
+    actionError = "";
     renderDetails();
     openDialog(details);
+  } else if (button.hasAttribute("data-confirm-resend")) {
+    confirmResend = true;
+    renderDetails();
+    details.querySelector("[data-resend]").focus();
+  } else if (button.hasAttribute("data-cancel-resend")) {
+    confirmResend = false;
+    renderDetails();
+    details.querySelector("[data-confirm-resend]").focus();
   } else if (button.dataset.close) $("#" + button.dataset.close).close();
   else if (button.dataset.folder) {
     const kind = button.dataset.folder;
-    const result = await run("pickFolder", { kind });
+    const result = await run("pickFolder");
     if (result?.path) {
       await run(
         "settings",
@@ -532,9 +567,14 @@ document.addEventListener("click", async (event) => {
       : action === "scan"
       ? t("Ordner durchsucht.")
       : "";
+    const resend = button.hasAttribute("data-resend");
+    if (resend) confirmResend = false;
     await run(
       action,
-      button.dataset.id ? { id: button.dataset.id } : {},
+      {
+        ...(button.dataset.id ? { id: button.dataset.id } : {}),
+        ...(resend ? { resendUncertain: true } : {}),
+      },
       message,
     );
   }
@@ -691,8 +731,5 @@ $("#mfa-form").addEventListener("submit", async (event) => {
     $("#mfa-form button").disabled = false;
   }
 });
-await refresh().catch((error) => notice(t(error.message), true));
-setInterval(
-  () => refresh().catch((error) => notice(t(error.message), true)),
-  3000,
-);
+await refresh();
+setInterval(refresh, 3000);

@@ -24,6 +24,10 @@ export const english = {
     "An unclear upload can only be repeated for a single ride.",
   "Unklare Übertragungen können erst nach der Anmeldung bei Garmin geprüft werden.":
     "Unclear uploads can only be checked after signing in to Garmin.",
+  "Der MyWhoosh-Ordner konnte nicht gelesen werden. Bitte die Zugriffsrechte prüfen.":
+    "The MyWhoosh folder could not be read. Please check its permissions.",
+  "Port muss zwischen 1024 und 65535 liegen.":
+    "The port must be between 1024 and 65535.",
   "Der Abgleich mit Garmin ist fehlgeschlagen. Unklare Übertragungen bleiben unverändert.":
     "Checking Garmin failed. Unclear uploads remain unchanged.",
   "Die Überwachung ist gestört. RideRelay versucht es erneut.":
@@ -50,6 +54,7 @@ export const english = {
   "Wird übertragen": "Syncing",
   "Synchronisiert": "Synced",
   "Bereits bei Garmin": "Already on Garmin",
+  "Doppelte Fahrt": "Duplicate ride",
   "Übertragung fehlgeschlagen": "Sync failed",
   "Status prüfen": "Check status",
   "Zeitpunkt unbekannt": "Unknown date",
@@ -126,6 +131,11 @@ export const english = {
   "Übertragungsversuche": "Sync attempts",
   "Garmin-Aktivitäts-ID": "Garmin activity ID",
   "Erneut versuchen": "Try again",
+  "Erneut übertragen …": "Send again …",
+  "Fehlt diese Fahrt in Garmin Connect wirklich? Sonst entsteht dort möglicherweise ein Duplikat.":
+    "Is this ride really missing in Garmin Connect? Otherwise it may be duplicated there.",
+  "Ja, erneut übertragen": "Yes, send again",
+  "Abbrechen": "Cancel",
   "Sicherung öffnen": "Open backup",
   "In Garmin öffnen": "Open in Garmin",
   "Anmeldestatus wird geprüft …": "Checking sign-in status …",
@@ -264,6 +274,17 @@ export function translate(language, message, values = {}) {
     /\{(\w+)\}/g,
     (match, key) => String(values[key] ?? match),
   );
+}
+/** A duplicate without a sync time was only found locally, not on Garmin. */
+export function statusMessage({ status, syncedAt }) {
+  return {
+    ready: "Bereit",
+    syncing: "Wird übertragen",
+    synced: "Synchronisiert",
+    duplicate: syncedAt ? "Bereits bei Garmin" : "Doppelte Fahrt",
+    failed: "Übertragung fehlgeschlagen",
+    uncertain: "Status prüfen",
+  }[status];
 }
 /** One line for a background problem; system details stay untranslated. */
 export function problemText(language, { message, detail }) {

@@ -623,3 +623,37 @@ Deno.test("watch can sync regardless of the setting and announces each problem o
       await watching;
     }
   }));
+
+Deno.test("snapshot counts FIT files in the current folder, not the history", () =>
+  withService(accepted(), async (service, source, dir) => {
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    await Deno.writeTextFile(join(source, "notes.txt"), "");
+    await service.scan();
+    equal((await service.snapshot()).sourceFiles, 1);
+    const empty = join(dir, "empty");
+    await Deno.mkdir(empty);
+    await service.saveSettings({ sourceDir: empty });
+    const state = await service.snapshot();
+    equal([state.sourceFiles, state.sourceExists], [0, true]);
+    equal(state.activities.length, 1);
+    await service.saveSettings({ sourceDir: join(dir, "missing") });
+    equal((await service.snapshot()).sourceExists, false);
+  }));
+
+Deno.test("unreadable source folder is reported while the history stays available", () =>
+  withService(accepted(), async (service, source) => {
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    await service.scan();
+    const readDir = Deno.readDir;
+    Deno.readDir = () => {
+      throw new Deno.errors.PermissionDenied("synthetic");
+    };
+    try {
+      equal((await service.scan()).length, 1);
+      const state = await service.snapshot();
+      equal(state.problems.map((p) => p.detail), ["synthetic"]);
+      equal(state.activities.length, 1);
+    } finally {
+      Deno.readDir = readDir;
+    }
+  }));

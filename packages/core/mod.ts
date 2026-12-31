@@ -44,13 +44,21 @@ const digest = async (bytes: Uint8Array) =>
     ),
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
-async function exists(path: string): Promise<boolean> {
+/** Names of the FIT files in a folder, or null if there is no such folder. */
+async function fitFiles(dir: string): Promise<string[] | null> {
+  const names: string[] = [];
   try {
-    return (await Deno.stat(path)).isDirectory;
+    for await (const { isFile, name } of Deno.readDir(dir)) {
+      if (isFile && name.toLowerCase().endsWith(".fit")) names.push(name);
+    }
   } catch (e) {
-    if (e instanceof Deno.errors.NotFound) return false;
+    if (
+      e instanceof Deno.errors.NotFound ||
+      e instanceof Deno.errors.NotADirectory
+    ) return null;
     throw e;
   }
+  return names;
 }
 function summary(bytes: Uint8Array, fallback: string) {
   const decoder = new Decoder(Stream.fromByteArray(bytes));
@@ -182,6 +190,20 @@ export async function createSyncService(
       known?.message !== problem.message || known.detail !== problem.detail
     ) announce?.(problem);
   }
+  async function sourceFiles(dir: string): Promise<string[] | null> {
+    try {
+      const names = await fitFiles(dir);
+      if (!names) report("scan");
+      return names;
+    } catch (e) {
+      report("scan", {
+        message:
+          "Der MyWhoosh-Ordner konnte nicht gelesen werden. Bitte die Zugriffsrechte prüfen.",
+        detail: detailOf(e),
+      });
+      return null;
+    }
+  }
   function list(): Activity[] {
     // A crashed or timed-out upload cannot safely be replayed automatically.
     for (
@@ -226,11 +248,13 @@ export async function createSyncService(
   const service: SyncService = {
     async snapshot() {
       const settings = await readSettings();
+      const files = await sourceFiles(settings.sourceDir);
       return {
         settings,
         activities: list(),
         connected: await options.garmin.connected(),
-        sourceExists: await exists(settings.sourceDir),
+        sourceExists: files !== null,
+        sourceFiles: files?.length ?? 0,
         scanning,
         problems: [...problems.values()],
         demo: options.demo ?? false,
@@ -276,15 +300,10 @@ export async function createSyncService(
       try {
         const settings = await readSettings();
         let problem: Problem | undefined;
-        if (!await exists(settings.sourceDir)) {
-          report("scan");
-          return list();
-        }
-        for await (const entry of Deno.readDir(settings.sourceDir)) {
-          if (!entry.isFile || !entry.name.toLowerCase().endsWith(".fit")) {
-            continue;
-          }
-          const path = join(settings.sourceDir, entry.name);
+        const names = await sourceFiles(settings.sourceDir);
+        if (!names) return list();
+        for (const name of names) {
+          const path = join(settings.sourceDir, name);
           let bytes: Uint8Array;
           let modified: string;
           try {
@@ -321,7 +340,7 @@ export async function createSyncService(
           const a: Activity = {
             id: hash,
             hash,
-            name: basename(path, entry.name.slice(-4)),
+            name: basename(path, name.slice(-4)),
             sourcePath: path,
             backupPath: null,
             startedAt: modified,
@@ -394,10 +413,10 @@ export async function createSyncService(
         scanning = false;
       }
     },
-    async reconcile(id) {
-      requireActivity(id);
+    reconcile(id) {
       if (reconciliation) return reconciliation;
       reconciliation = (async () => {
+        requireActivity(id);
         const open = list().filter((a) =>
           a.status === "uncertain" && (!id || a.id === id)
         );

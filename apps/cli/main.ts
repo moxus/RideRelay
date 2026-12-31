@@ -2,6 +2,7 @@ import {
   localeFor,
   problemText,
   resolveLanguage,
+  statusMessage,
   translate,
 } from "../shared/i18n.js";
 import { defaultDataDir } from "../../packages/core/mod.ts";
@@ -87,18 +88,7 @@ export async function main(args: string[]) {
     if (!items.length) return print(t("Keine Aktivitäten gefunden."));
     for (const item of items) {
       console.log(
-        `${
-          t(
-            ({
-              ready: "Bereit",
-              syncing: "Wird übertragen",
-              synced: "Synchronisiert",
-              duplicate: "Bereits bei Garmin",
-              failed: "Übertragung fehlgeschlagen",
-              uncertain: "Status prüfen",
-            })[item.status],
-          ).padEnd(16)
-        } ${item.name} · ${
+        `${t(statusMessage(item)).padEnd(16)} ${item.name} · ${
           new Intl.NumberFormat(localeFor(language), {
             minimumFractionDigits: 1,
             maximumFractionDigits: 1,
@@ -214,6 +204,7 @@ export async function main(args: string[]) {
             }\n${t("Sicherung")}: ${state.settings.backupDir}`,
           );
           rides(state.activities);
+          await reportProblems();
         }
       }
     }

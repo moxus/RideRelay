@@ -76,6 +76,8 @@ export interface Snapshot {
   activities: Activity[];
   connected: boolean;
   sourceExists: boolean;
+  /** FIT files currently in the source folder. */
+  sourceFiles: number;
   scanning: boolean;
   problems: Problem[];
   demo: boolean;
