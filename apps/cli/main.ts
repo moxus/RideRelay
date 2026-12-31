@@ -1,4 +1,9 @@
-import { localeFor, resolveLanguage, translate } from "../shared/i18n.js";
+import {
+  localeFor,
+  problemText,
+  resolveLanguage,
+  translate,
+} from "../shared/i18n.js";
 import { defaultDataDir } from "../../packages/core/mod.ts";
 import { join } from "node:path";
 import type { Language } from "../../packages/contracts/mod.ts";
@@ -14,6 +19,7 @@ const help =
   `RideRelay — MyWhoosh-Aktivitäten lokal sichern und zu Garmin übertragen.
 
 riderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch
+riderelay sync --id ID --resend-uncertain
 riderelay login | logout | settings [--source ORDNER] [--backup ORDNER]
 
 --language SPRACHE  auto, de oder en (settings speichert die Auswahl)
@@ -22,6 +28,8 @@ riderelay login | logout | settings [--source ORDNER] [--backup ORDNER]
 --demo             Isolierte Beispieldaten, keine Garmin-Uploads
 
 sync überträgt alle bereiten Aktivitäten. --dry-run liest und sichert nur.
+--resend-uncertain überträgt eine Fahrt mit unklarem Ergebnis erneut. Vorher in
+Garmin Connect prüfen, ob sie dort schon vorhanden ist.
 watch synchronisiert neue Fahrten während der Prozess läuft (Strg+C beendet).
 Passwort und MFA werden ausschließlich interaktiv abgefragt.`;
 export async function main(args: string[]) {
@@ -101,6 +109,12 @@ export async function main(args: string[]) {
       );
     }
   };
+  const reportProblems = async () => {
+    for (const problem of (await service.snapshot()).problems) {
+      console.error(problemText(language, problem));
+      Deno.exitCode = 1;
+    }
+  };
   try {
     switch (command) {
       case "login": {
@@ -143,20 +157,27 @@ export async function main(args: string[]) {
         break;
       case "reconcile":
         rides(await service.reconcile(options.id as string | undefined));
+        await reportProblems();
         break;
       case "scan":
         rides(await service.scan());
+        await reportProblems();
         break;
       case "sync": {
-        await service.scan();
-        const result = options["dry-run"]
-          ? (await service.snapshot()).activities
-          : await service.sync(options.id as string | undefined);
+        const scanned = await service.scan();
+        const id = options.id as string | undefined;
+        if (id && !scanned.some((a) => a.id === id)) {
+          throw new Error("Aktivität nicht gefunden.");
+        }
+        const result = options["dry-run"] ? scanned : await service.sync(id, {
+          resendUncertain: options["resend-uncertain"] === true,
+        });
         rides(result);
+        await reportProblems();
         if (
           !options["dry-run"] &&
           result.some((a) =>
-            (!options.id || a.id === options.id) &&
+            (!id || a.id === id) &&
             ["failed", "uncertain"].includes(a.status)
           )
         ) Deno.exitCode = 1;

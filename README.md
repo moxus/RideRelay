@@ -68,9 +68,11 @@ claims prevent the CLI and desktop app from uploading the same ride
 concurrently. Sign-in, network and rate-limit failures do not count against a
 ride: it stays ready and is synced once Garmin is available again. An
 interrupted or unconfirmed upload remains **uncertain** until checked against
-Garmin and is never automatically uploaded again. After a process stops
-unexpectedly, an unfinished upload is marked uncertain once its ten-minute claim
-expires.
+Garmin and is never automatically uploaded again. If it is missing there, you
+can deliberately send it again from its details or with
+`sync --id ID --resend-uncertain`; RideRelay checks Garmin once more first.
+After a process stops unexpectedly, an unfinished upload is marked uncertain
+once its ten-minute claim expires.
 
 RideRelay does not automatically repair FIT files. Damaged files remain visible
 in history and are not uploaded. Existing backups are not overwritten. Source

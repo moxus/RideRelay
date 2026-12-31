@@ -85,7 +85,19 @@ export interface SyncService {
   scan(): Promise<Activity[]>;
   reconcile(id?: string): Promise<Activity[]>;
   saveSettings(settings: Partial<Settings>): Promise<Settings>;
-  sync(id?: string): Promise<Activity[]>;
-  watch(signal: AbortSignal): Promise<void>;
+  /**
+   * Uploads ready rides, or one ride by ID. `resendUncertain` also sends one ride
+   * whose earlier outcome is unknown; only a person who checked Garmin may ask
+   * for it, never a background run.
+   */
+  sync(
+    id?: string,
+    options?: { resendUncertain?: boolean },
+  ): Promise<Activity[]>;
+  /** `alwaysSync` uploads new rides even while `autoSync` is off. */
+  watch(
+    signal: AbortSignal,
+    options?: { alwaysSync?: boolean; onProblem?: (problem: Problem) => void },
+  ): Promise<void>;
   close(): void;
 }

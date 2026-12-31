@@ -4,7 +4,13 @@ export function parseArguments(args: string[]) {
     translate(resolveLanguage(), message, { name });
   const positional: string[] = [];
   const options: Record<string, string | boolean> = {};
-  const flags = new Set(["demo", "json", "help", "dry-run"]);
+  const flags = new Set([
+    "demo",
+    "json",
+    "help",
+    "dry-run",
+    "resend-uncertain",
+  ]);
   const values = new Set([
     "data-dir",
     "source",

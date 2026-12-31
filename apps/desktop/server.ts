@@ -92,7 +92,13 @@ export function createHandler(
             if (body.id !== undefined && typeof body.id !== "string") {
               throw new Error("Ungültige Aktivität.");
             }
-            data = await service.sync(body.id);
+            if (
+              body.resendUncertain !== undefined &&
+              typeof body.resendUncertain !== "boolean"
+            ) throw new Error("Ungültige Anfrage.");
+            data = await service.sync(body.id, {
+              resendUncertain: body.resendUncertain ?? false,
+            });
             break;
           case "/api/settings":
             data = await service.saveSettings(body.settings);

@@ -153,3 +153,32 @@ Deno.test("static requests naming another host never reach the filesystem", asyn
     Deno.readFile = readFile;
   }
 });
+
+Deno.test("resending an uncertain upload needs an explicit boolean", async () => {
+  const calls: unknown[] = [];
+  const service = {
+    sync: (...args: unknown[]) => {
+      calls.push(args);
+      return Promise.resolve([]);
+    },
+  } as unknown as SyncService;
+  const handler = createHandler(service, {} as GarminAdapter);
+  const sync = (body: unknown) =>
+    handler(
+      new Request("http://127.0.0.1:4187/api/sync", {
+        method: "POST",
+        headers: { "X-RideRelay": "1", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  assert((await sync({ id: "a", resendUncertain: "yes" })).status === 400);
+  assert(calls.length === 0);
+  assert((await sync({ id: "a" })).status === 200);
+  assert((await sync({ id: "a", resendUncertain: true })).status === 200);
+  assert(
+    JSON.stringify(calls) ===
+      JSON.stringify([["a", { resendUncertain: false }], ["a", {
+        resendUncertain: true,
+      }]]),
+  );
+});

@@ -501,3 +501,125 @@ Deno.test("failed reconciliation differs from finding nothing", async () => {
     equal((await service.snapshot()).problems, []);
   });
 });
+
+Deno.test("uncertain upload is sent again only on explicit confirmation", async () => {
+  let uploads = 0;
+  let lookup: () => Promise<string | null> = () => Promise.resolve(null);
+  let upload: GarminAdapter["upload"] = () =>
+    Promise.reject(new Error("lost response"));
+  const garmin = mock((...args) => {
+    uploads++;
+    return upload(...args);
+  });
+  garmin.findActivity = () => lookup();
+  await withService(garmin, async (service, source) => {
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    const [{ id }] = await service.scan();
+    await service.sync();
+    await service.sync();
+    await service.sync(id);
+    equal(uploads, 1);
+    await rejection(() => service.sync(undefined, { resendUncertain: true }));
+    // Garmin cannot be checked: nothing is sent.
+    lookup = () => Promise.reject(failure({ definite: true, account: true }));
+    await rejection(() => service.sync(id, { resendUncertain: true }));
+    equal(uploads, 1);
+    // Rejected session: the earlier outcome is still unknown.
+    lookup = () => Promise.resolve(null);
+    upload = () => Promise.reject(failure({ definite: true, account: true }));
+    await rejection(() => service.sync(id, { resendUncertain: true }));
+    equal(uploads, 2);
+    equal((await service.snapshot()).activities[0].status, "uncertain");
+    upload = () => Promise.resolve({ duplicate: false, activityId: "49" });
+    const [a] = await service.sync(id, { resendUncertain: true });
+    equal([a.status, a.garminId, uploads], ["synced", "49", 3]);
+  });
+});
+
+Deno.test("confirmed resend uploads nothing when Garmin already has the ride", async () => {
+  let uploads = 0;
+  const garmin = mock(() => {
+    uploads++;
+    return Promise.reject(new Error("lost response"));
+  });
+  await withService(garmin, async (service, source) => {
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    const [{ id }] = await service.scan();
+    await service.sync();
+    garmin.findActivity = () => Promise.resolve("50");
+    const [a] = await service.sync(id, { resendUncertain: true });
+    equal([a.status, a.garminId, uploads], ["synced", "50", 1]);
+  });
+});
+
+Deno.test("missing backup never turns an uncertain upload into a plain failure", () =>
+  withService(
+    mock(() => Promise.reject(new Error("lost response"))),
+    async (service, source) => {
+      await Deno.writeFile(join(source, "ride.fit"), ride(10));
+      const [{ id, backupPath }] = await service.scan();
+      await service.sync();
+      await Deno.remove(backupPath!);
+      const [a] = await service.sync(id, { resendUncertain: true });
+      equal([a.status, a.error], [
+        "uncertain",
+        "Keine gesicherte FIT-Datei vorhanden.",
+      ]);
+    },
+  ));
+
+Deno.test("unknown activity IDs are rejected", () =>
+  withService(accepted(), async (service) => {
+    equal(
+      await rejection(() => service.sync("missing")),
+      "Aktivität nicht gefunden.",
+    );
+    equal(
+      await rejection(() => service.reconcile("missing")),
+      "Aktivität nicht gefunden.",
+    );
+  }));
+
+Deno.test("uncertain rides without a Garmin session are reported as unchecked", async () => {
+  let connected = true;
+  const garmin = mock(() => Promise.reject(new Error("lost response")));
+  garmin.findActivity = () => Promise.resolve(null);
+  garmin.connected = () => Promise.resolve(connected);
+  await withService(garmin, async (service, source) => {
+    connected = false;
+    await service.reconcile();
+    equal((await service.snapshot()).problems, []);
+    connected = true;
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    await service.scan();
+    await service.sync();
+    connected = false;
+    await service.reconcile();
+    equal((await service.snapshot()).problems.length, 1);
+  });
+});
+
+Deno.test("watch can sync regardless of the setting and announces each problem once", () =>
+  withService(accepted(), async (service, source) => {
+    const blocked = join(source, "a.fit");
+    await Deno.writeFile(blocked, ride(10));
+    await Deno.writeFile(join(source, "b.fit"), ride(11));
+    const restore = denyRead(blocked);
+    const announced: string[] = [];
+    const controller = new AbortController();
+    const watching = service.watch(controller.signal, {
+      alwaysSync: true,
+      onProblem: (problem) => announced.push(problem.message),
+    });
+    try {
+      await until(async () =>
+        (await service.snapshot()).activities[0]?.status === "synced"
+      );
+      await new Promise((r) => setTimeout(r, 2500));
+      equal(announced.length, 1);
+    } finally {
+      restore();
+      controller.abort();
+      await watching;
+    }
+  }));

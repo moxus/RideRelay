@@ -20,6 +20,10 @@ export const english = {
     "A ride could not be backed up. Please check the backup folder. RideRelay will try again.",
   "Übertragung fehlgeschlagen. Verbindung und Datei prüfen, dann erneut versuchen.":
     "Sync failed. Check the connection and the file, then try again.",
+  "Eine unklare Übertragung kann nur einzeln wiederholt werden.":
+    "An unclear upload can only be repeated for a single ride.",
+  "Unklare Übertragungen können erst nach der Anmeldung bei Garmin geprüft werden.":
+    "Unclear uploads can only be checked after signing in to Garmin.",
   "Der Abgleich mit Garmin ist fehlgeschlagen. Unklare Übertragungen bleiben unverändert.":
     "Checking Garmin failed. Unclear uploads remain unchanged.",
   "Die Überwachung ist gestört. RideRelay versucht es erneut.":
@@ -39,8 +43,8 @@ export const english = {
   "--{name} akzeptiert keinen Wert.": "--{name} does not accept a value.",
   "Wert für --{name} fehlt.": "Missing value for --{name}.",
   "Unbekannte Option: --{name}": "Unknown option: --{name}",
-  "RideRelay — MyWhoosh-Aktivitäten lokal sichern und zu Garmin übertragen.\n\nriderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch\nriderelay login | logout | settings [--source ORDNER] [--backup ORDNER]\n\n--language SPRACHE  auto, de oder en (settings speichert die Auswahl)\n--json             Maschinenlesbare Ausgabe\n--data-dir ORDNER  Separater Ordner für Einstellungen und Verlauf\n--demo             Isolierte Beispieldaten, keine Garmin-Uploads\n\nsync überträgt alle bereiten Aktivitäten. --dry-run liest und sichert nur.\nwatch synchronisiert neue Fahrten während der Prozess läuft (Strg+C beendet).\nPasswort und MFA werden ausschließlich interaktiv abgefragt.":
-    "RideRelay — Back up MyWhoosh activities locally and sync them to Garmin.\n\nriderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch\nriderelay login | logout | settings [--source FOLDER] [--backup FOLDER]\n\n--language LANGUAGE  auto, de or en (settings saves the preference)\n--json               Machine-readable output\n--data-dir FOLDER    Separate folder for settings and history\n--demo               Isolated sample data, no Garmin uploads\n\nsync uploads all ready activities. --dry-run only reads and backs up files.\nwatch syncs new rides while running (Ctrl+C to stop).\nPassword and MFA are only requested interactively.",
+  "RideRelay — MyWhoosh-Aktivitäten lokal sichern und zu Garmin übertragen.\n\nriderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch\nriderelay sync --id ID --resend-uncertain\nriderelay login | logout | settings [--source ORDNER] [--backup ORDNER]\n\n--language SPRACHE  auto, de oder en (settings speichert die Auswahl)\n--json             Maschinenlesbare Ausgabe\n--data-dir ORDNER  Separater Ordner für Einstellungen und Verlauf\n--demo             Isolierte Beispieldaten, keine Garmin-Uploads\n\nsync überträgt alle bereiten Aktivitäten. --dry-run liest und sichert nur.\n--resend-uncertain überträgt eine Fahrt mit unklarem Ergebnis erneut. Vorher in\nGarmin Connect prüfen, ob sie dort schon vorhanden ist.\nwatch synchronisiert neue Fahrten während der Prozess läuft (Strg+C beendet).\nPasswort und MFA werden ausschließlich interaktiv abgefragt.":
+    "RideRelay — Back up MyWhoosh activities locally and sync them to Garmin.\n\nriderelay status | scan | reconcile | sync [--id ID] [--dry-run] | watch\nriderelay sync --id ID --resend-uncertain\nriderelay login | logout | settings [--source FOLDER] [--backup FOLDER]\n\n--language LANGUAGE  auto, de or en (settings saves the preference)\n--json               Machine-readable output\n--data-dir FOLDER    Separate folder for settings and history\n--demo               Isolated sample data, no Garmin uploads\n\nsync uploads all ready activities. --dry-run only reads and backs up files.\n--resend-uncertain uploads a ride with an unclear result again. First check in\nGarmin Connect whether it is already there.\nwatch syncs new rides while running (Ctrl+C to stop).\nPassword and MFA are only requested interactively.",
 
   "Bereit": "Ready",
   "Wird übertragen": "Syncing",
@@ -260,6 +264,11 @@ export function translate(language, message, values = {}) {
     /\{(\w+)\}/g,
     (match, key) => String(values[key] ?? match),
   );
+}
+/** One line for a background problem; system details stay untranslated. */
+export function problemText(language, { message, detail }) {
+  const text = translate(language, message);
+  return detail ? `${text} (${translate(language, detail)})` : text;
 }
 export function localeFor(language) {
   return language === "de" ? "de-AT" : "en-GB";

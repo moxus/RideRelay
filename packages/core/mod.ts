@@ -170,9 +170,17 @@ export async function createSyncService(
   let reconciliation: Promise<Activity[]> | undefined;
   let nextReconciliation = 0;
   const problems = new Map<"scan" | "reconcile" | "sync", Problem>();
+  let announce: ((problem: Problem) => void) | undefined;
   function report(step: "scan" | "reconcile" | "sync", problem?: Problem) {
-    if (problem) problems.set(step, problem);
-    else problems.delete(step);
+    const known = problems.get(step);
+    if (!problem) {
+      problems.delete(step);
+      return;
+    }
+    problems.set(step, problem);
+    if (
+      known?.message !== problem.message || known.detail !== problem.detail
+    ) announce?.(problem);
   }
   function list(): Activity[] {
     // A crashed or timed-out upload cannot safely be replayed automatically.
@@ -197,6 +205,23 @@ export async function createSyncService(
       status: row.status,
       attempts: Number(row.attempts),
     }));
+  }
+  function requireActivity(id?: string) {
+    if (id && !db.prepare("SELECT id FROM activities WHERE id=?").get(id)) {
+      throw new Error("Aktivität nicht gefunden.");
+    }
+  }
+  /** Marks an uncertain ride as synced if Garmin already has it. */
+  async function confirmRemote(a: Activity) {
+    const remoteId = await options.garmin.findActivity?.(a);
+    if (!remoteId || !/^[1-9]\d*$/.test(remoteId)) return;
+    a.status = "synced";
+    a.garminId = remoteId;
+    a.error = null;
+    a.syncedAt = new Date().toISOString();
+    db.prepare(
+      "UPDATE activities SET status='synced',next_retry=0,payload=? WHERE id=? AND status='uncertain'",
+    ).run(JSON.stringify(a), a.id);
   }
   const service: SyncService = {
     async snapshot() {
@@ -369,32 +394,29 @@ export async function createSyncService(
         scanning = false;
       }
     },
-    reconcile(id) {
+    async reconcile(id) {
+      requireActivity(id);
       if (reconciliation) return reconciliation;
       reconciliation = (async () => {
-        if (
-          options.demo || !options.garmin.findActivity ||
-          !await options.garmin.connected()
-        ) {
+        const open = list().filter((a) =>
+          a.status === "uncertain" && (!id || a.id === id)
+        );
+        let problem: Problem | undefined;
+        if (options.demo || !options.garmin.findActivity || !open.length) {
           report("reconcile");
           return list();
         }
-        let problem: Problem | undefined;
-        for (
-          const a of list().filter((a) =>
-            a.status === "uncertain" && (!id || a.id === id)
-          )
-        ) {
+        if (!await options.garmin.connected()) {
+          report("reconcile", {
+            message:
+              "Unklare Übertragungen können erst nach der Anmeldung bei Garmin geprüft werden.",
+            detail: null,
+          });
+          return list();
+        }
+        for (const a of open) {
           try {
-            const remoteId = await options.garmin.findActivity(a);
-            if (!remoteId || !/^[1-9]\d*$/.test(remoteId)) continue;
-            a.status = "synced";
-            a.garminId = remoteId;
-            a.error = null;
-            a.syncedAt = new Date().toISOString();
-            db.prepare(
-              "UPDATE activities SET status='synced',next_retry=0,payload=? WHERE id=? AND status='uncertain'",
-            ).run(JSON.stringify(a), a.id);
+            await confirmRemote(a);
           } catch (e) {
             // Remote checks must never turn an unknown upload into a retry.
             problem = {
@@ -413,22 +435,31 @@ export async function createSyncService(
       });
       return reconciliation;
     },
-    async sync(id) {
+    async sync(id, { resendUncertain = false } = {}) {
+      if (resendUncertain && !id) {
+        throw new Error(
+          "Eine unklare Übertragung kann nur einzeln wiederholt werden.",
+        );
+      }
       if (options.demo) {
         throw new Error("Die Demo überträgt keine Aktivitäten.");
       }
       if (!await options.garmin.connected()) {
         throw new Error("Bitte zuerst bei Garmin anmelden.");
       }
+      requireActivity(id);
       let attempted = false;
       for (const a of list().filter((a) => !id || a.id === id)) {
-        // Explicit retry is allowed only for definite failures, never uncertain outcomes.
+        // The person may have missed the ride: ask Garmin again, or stop here.
+        if (resendUncertain && a.status === "uncertain") await confirmRemote(a);
+        // Uncertain outcomes are sent again only on explicit confirmation.
         const result = db.prepare(
-          "UPDATE activities SET status='syncing',attempts=attempts+1,lease=? WHERE id=? AND (status='ready' OR (status='failed' AND next_retry < ?))",
+          "UPDATE activities SET status='syncing',attempts=attempts+1,lease=? WHERE id=? AND (status='ready' OR (status='failed' AND next_retry < ?) OR (status='uncertain' AND ?))",
         ).run(
           Date.now() + 600_000,
           a.id,
           id ? Number.MAX_SAFE_INTEGER : Date.now(),
+          resendUncertain ? 1 : 0,
         );
         if (!result.changes) continue;
         attempted = true;
@@ -474,7 +505,11 @@ export async function createSyncService(
             throw e;
           }
           const definite = !uploadStarted || failure.definite === true;
-          a.status = definite ? "failed" : "uncertain";
+          // Without a new upload, an earlier unknown outcome stays unknown.
+          a.status =
+            definite && (uploadStarted || before.status !== "uncertain")
+              ? "failed"
+              : "uncertain";
           a.error = definite
             ? failure.message ||
               "Übertragung fehlgeschlagen. Verbindung und Datei prüfen, dann erneut versuchen."
@@ -487,7 +522,8 @@ export async function createSyncService(
       }
       return attempted ? await service.reconcile(id) : list();
     },
-    async watch(signal) {
+    async watch(signal, { alwaysSync = false, onProblem } = {}) {
+      announce = onProblem;
       const guarded = async (
         step: "scan" | "reconcile" | "sync",
         work: () => Promise<unknown>,
@@ -515,7 +551,9 @@ export async function createSyncService(
           if (Date.now() >= nextReconciliation) await service.reconcile();
         });
         await guarded("sync", async () => {
-          if (!(await readSettings()).autoSync) return report("sync");
+          if (!alwaysSync && !(await readSettings()).autoSync) {
+            return report("sync");
+          }
           if (!await options.garmin.connected()) {
             retryDelay = nextSync = 0;
             return report("sync", {
