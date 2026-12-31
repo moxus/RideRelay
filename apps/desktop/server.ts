@@ -227,15 +227,19 @@ export function createHandler(
       return new Response(null, { status: 405, headers });
     }
     const path = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    if (!/^[a-zA-Z0-9_./-]+$/.test(path) || path.split("/").includes("..")) {
+    // Percent escapes stay out: file URLs decode %2F only after this check.
+    if (!/^[a-zA-Z0-9_./-]+$/.test(path)) {
       return new Response(null, { status: 404, headers });
     }
     try {
-      const file = await Deno.readFile(
-        path === "i18n.js"
-          ? new URL("../shared/i18n.js", import.meta.url)
-          : new URL(path, publicDir),
-      );
+      const target = path === "i18n.js"
+        ? new URL("../shared/i18n.js", import.meta.url)
+        : new URL(path, publicDir);
+      // "//etc/x" and "///host/x" resolve to another folder or network host.
+      if (path !== "i18n.js" && !target.href.startsWith(publicDir.href)) {
+        return new Response(null, { status: 404, headers });
+      }
+      const file = await Deno.readFile(target);
       const ext = path.split(".").pop();
       const types: Record<string, string> = {
         html: "text/html; charset=utf-8",

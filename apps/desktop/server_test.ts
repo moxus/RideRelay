@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { createHandler } from "./server.ts";
 import type {
   GarminAdapter,
@@ -95,4 +96,60 @@ Deno.test("browser receives the shared catalog as JavaScript", async () => {
   assert(response.status === 200);
   assert(response.headers.get("content-type") === "text/javascript");
   assert((await response.text()).includes("export function resolveLanguage"));
+});
+
+Deno.test("static files never resolve outside the public folder", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(`${dir}/public/icons`, { recursive: true });
+    await Deno.mkdir(`${dir}/public-other`);
+    await Deno.writeTextFile(`${dir}/public/icons/a.svg`, "<svg/>");
+    await Deno.writeTextFile(`${dir}/outside.txt`, "private");
+    await Deno.writeTextFile(`${dir}/public-other/outside.txt`, "private");
+    const publicDir = new URL("public/", pathToFileURL(`${dir}/`));
+    const handler = createHandler({} as SyncService, {} as GarminAdapter, {
+      publicDir,
+    });
+    const root = "http://127.0.0.1:4187";
+    const outside = pathToFileURL(`${dir}/outside.txt`).pathname;
+    assert((await handler(new Request(`${root}/icons/a.svg`))).status === 200);
+    for (
+      const path of [
+        `/${outside}`,
+        `/${pathToFileURL(`${dir}/public-other/outside.txt`).pathname}`,
+        `//localhost${outside}`,
+        `///localhost${outside}`,
+        `///${outside}`,
+        `/file:${outside}`,
+      ]
+    ) {
+      const response = await handler(new Request(root + path));
+      const body = await response.text();
+      if (response.status !== 404 || body.includes("private")) {
+        throw new Error(`${path} returned ${response.status}`);
+      }
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("static requests naming another host never reach the filesystem", async () => {
+  const handler = createHandler({} as SyncService, {} as GarminAdapter);
+  const readFile = Deno.readFile;
+  const reads: string[] = [];
+  Deno.readFile = (path) => {
+    reads.push(String(path));
+    return Promise.reject(new Deno.errors.NotFound());
+  };
+  try {
+    // A file URL with a host is a network share on Windows.
+    const response = await handler(
+      new Request("http://127.0.0.1:4187///host.invalid/share/a.txt"),
+    );
+    assert(response.status === 404);
+    assert(reads.length === 0);
+  } finally {
+    Deno.readFile = readFile;
+  }
 });
