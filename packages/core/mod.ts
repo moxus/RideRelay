@@ -102,6 +102,8 @@ function looksUnfinished(bytes: Uint8Array): boolean {
   return size === 0 || bytes.length < header + size + 2;
 }
 const WRITE_GRACE_MS = 300_000;
+/** Failed rides need an explicit retry by ID. */
+const NEVER_AUTOMATIC = Number.MAX_SAFE_INTEGER - 1;
 
 /** Stores the original bytes once under their hash and returns the path. */
 async function storeBackup(
@@ -129,6 +131,12 @@ async function storeBackup(
     throw new Error("Sicherung stimmt nicht mit der Quelldatei überein.");
   }
   return backup;
+}
+/** Public message for account failures, otherwise the step's own message. */
+function problemOf(e: unknown, message: string): Problem {
+  return (e as { account?: boolean } | null)?.account === true
+    ? { message: (e as Error).message, detail: null }
+    : { message, detail: detailOf(e) };
 }
 const detailOf = (e: unknown) => e instanceof Error ? e.message : null;
 
@@ -367,7 +375,11 @@ export async function createSyncService(
         if (
           options.demo || !options.garmin.findActivity ||
           !await options.garmin.connected()
-        ) return list();
+        ) {
+          report("reconcile");
+          return list();
+        }
+        let problem: Problem | undefined;
         for (
           const a of list().filter((a) =>
             a.status === "uncertain" && (!id || a.id === id)
@@ -383,10 +395,17 @@ export async function createSyncService(
             db.prepare(
               "UPDATE activities SET status='synced',next_retry=0,payload=? WHERE id=? AND status='uncertain'",
             ).run(JSON.stringify(a), a.id);
-          } catch {
-            /* Remote checks must never turn an unknown upload into a retry. */
+          } catch (e) {
+            // Remote checks must never turn an unknown upload into a retry.
+            problem = {
+              message:
+                "Der Abgleich mit Garmin ist fehlgeschlagen. Unklare Übertragungen bleiben unverändert.",
+              detail: detailOf(e),
+            };
+            if ((e as { account?: boolean } | null)?.account) break;
           }
         }
+        report("reconcile", problem);
         return list();
       })().finally(() => {
         reconciliation = undefined;
@@ -413,6 +432,7 @@ export async function createSyncService(
         );
         if (!result.changes) continue;
         attempted = true;
+        const before = { ...a };
         a.attempts++;
         a.status = "syncing";
         let nextRetry = 0;
@@ -421,7 +441,11 @@ export async function createSyncService(
           if (!a.backupPath) {
             throw new Error("Keine gesicherte FIT-Datei vorhanden.");
           }
-          const bytes = await Deno.readFile(a.backupPath);
+          const bytes = await Deno.readFile(a.backupPath).catch((e) => {
+            throw e instanceof Deno.errors.NotFound
+              ? new Error("Keine gesicherte FIT-Datei vorhanden.")
+              : e;
+          });
           if (await digest(bytes) !== a.hash) {
             throw new Error("Die Sicherungsdatei wurde verändert.");
           }
@@ -435,20 +459,27 @@ export async function createSyncService(
         } catch (e) {
           const failure = e as {
             definite?: boolean;
-            uncertain?: boolean;
-            retryable?: boolean;
+            account?: boolean;
             message?: string;
           };
+          if (failure.definite && failure.account) {
+            // The ride is not at fault: restore it and end the whole run.
+            db.prepare(
+              "UPDATE activities SET status=?,attempts=attempts-1,next_retry=? WHERE id=? AND status='syncing'",
+            ).run(
+              before.status,
+              before.status === "ready" ? 0 : NEVER_AUTOMATIC,
+              a.id,
+            );
+            throw e;
+          }
           const definite = !uploadStarted || failure.definite === true;
           a.status = definite ? "failed" : "uncertain";
           a.error = definite
-            ? "Übertragung fehlgeschlagen. Verbindung und Datei prüfen, dann erneut versuchen."
+            ? failure.message ||
+              "Übertragung fehlgeschlagen. Verbindung und Datei prüfen, dann erneut versuchen."
             : "Ergebnis unklar. Bitte Garmin Connect prüfen; keine automatische Wiederholung.";
-          // Corrupt inputs and exhausted/non-retryable failures require explicit attention.
-          nextRetry = definite && uploadStarted && failure.retryable === true &&
-              a.attempts < 3
-            ? Date.now() + 30_000 * 2 ** (a.attempts - 1)
-            : Number.MAX_SAFE_INTEGER - 1;
+          nextRetry = NEVER_AUTOMATIC;
         }
         db.prepare(
           "UPDATE activities SET status=?,next_retry=?,payload=? WHERE id=? AND status='syncing'",
@@ -466,24 +497,43 @@ export async function createSyncService(
           await work();
         } catch (e) {
           if (!closed) {
-            report(step, {
-              message:
+            report(
+              step,
+              problemOf(
+                e,
                 "Die Überwachung ist gestört. RideRelay versucht es erneut.",
-              detail: detailOf(e),
-            });
+              ),
+            );
           }
         }
       };
+      let retryDelay = 0;
+      let nextSync = 0;
       while (!signal.aborted && !closed) {
         await guarded("scan", () => service.scan());
         await guarded("reconcile", async () => {
           if (Date.now() >= nextReconciliation) await service.reconcile();
         });
         await guarded("sync", async () => {
-          if (
-            (await readSettings()).autoSync && await options.garmin.connected()
-          ) await service.sync();
-          report("sync");
+          if (!(await readSettings()).autoSync) return report("sync");
+          if (!await options.garmin.connected()) {
+            retryDelay = nextSync = 0;
+            return report("sync", {
+              message: "Garmin-Anmeldung erforderlich. Bitte erneut anmelden.",
+              detail: null,
+            });
+          }
+          if (Date.now() < nextSync) return;
+          try {
+            await service.sync();
+            retryDelay = nextSync = 0;
+            report("sync");
+          } catch (e) {
+            // Do not repeat sign-in or quota failures with every poll.
+            retryDelay = Math.min(retryDelay * 2 || 30_000, 300_000);
+            nextSync = Date.now() + retryDelay;
+            throw e;
+          }
         });
         await new Promise<void>((resolve) => {
           const done = () => {

@@ -11,12 +11,13 @@ export type GarminErrorCode =
 export class GarminError extends Error {
   readonly uncertain: boolean;
   readonly definite: boolean;
-  readonly retryable: boolean;
+  /** Sign-in, network or quota: no file is at fault and every upload is affected. */
+  readonly account: boolean;
   constructor(readonly code: GarminErrorCode, message: string) {
     super(message);
     this.name = "GarminError";
     this.uncertain = code === "UNCERTAIN";
     this.definite = !this.uncertain;
-    this.retryable = code === "NETWORK" || code === "RATE_LIMIT";
+    this.account = ["AUTH", "NETWORK", "RATE_LIMIT", "VAULT"].includes(code);
   }
 }

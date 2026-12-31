@@ -241,7 +241,6 @@ Deno.test("upload duplicate, rejection, and ambiguity are distinguished without 
         }),
       "duplicate",
     ],
-    [() => json({}, 401), "AUTH"],
     [() => json({}, 429), "RATE_LIMIT"],
     [() => json({}, 400), "REJECTED"],
     [
@@ -340,5 +339,51 @@ Deno.test("readback uniquely matches UTC time, cycling type, duration and rounde
     const client = new GarminClient(store, { fetch: http.fetch, now: () => 0 });
     assert(await client.findActivity(activity) === expected);
     http.done();
+  }
+});
+
+Deno.test("unauthorized upload renews the session and is sent again once", async () => {
+  const success = {
+    detailedImportResult: { successes: [{ internalId: 7 }], failures: [] },
+  };
+  for (const accepted of [true, false]) {
+    const store = new MemoryTokenStore();
+    await store.save(stored);
+    const http = mock([
+      () => json({}, 401),
+      () => json(tokenResponse),
+      (_, init) => {
+        assert(
+          new Headers(init.headers).get("authorization") ===
+            "Bearer new-access",
+        );
+        assert((init.body as FormData).get("file") instanceof File);
+        return accepted ? json(success) : json({}, 401);
+      },
+    ]);
+    const client = new GarminClient(store, { fetch: http.fetch, now: () => 0 });
+    const upload = () => client.upload(new Uint8Array([1]), "a.fit");
+    if (accepted) assert((await upload()).activityId === "7");
+    else await rejects(upload, "AUTH");
+    http.done();
+  }
+});
+
+Deno.test("unauthorized upload with a rejected renewal ends the session", async () => {
+  const store = new MemoryTokenStore();
+  await store.save(stored);
+  const http = mock([() => json({}, 401), () => json({}, 400)]);
+  const client = new GarminClient(store, { fetch: http.fetch, now: () => 0 });
+  await rejects(() => client.upload(new Uint8Array([1]), "a.fit"), "AUTH");
+  assert(!await client.connected());
+  http.done();
+});
+
+Deno.test("only failures of the file itself count against a ride", () => {
+  for (const code of ["AUTH", "NETWORK", "RATE_LIMIT", "VAULT"] as const) {
+    assert(new GarminError(code, "").account, code);
+  }
+  for (const code of ["REJECTED", "UNCERTAIN"] as const) {
+    assert(!new GarminError(code, "").account, code);
   }
 });

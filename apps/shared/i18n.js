@@ -18,6 +18,10 @@ export const english = {
     "A file in the MyWhoosh folder could not be read. RideRelay will try again.",
   "Eine Fahrt konnte nicht gesichert werden. Bitte den Sicherungsordner prüfen. RideRelay versucht es erneut.":
     "A ride could not be backed up. Please check the backup folder. RideRelay will try again.",
+  "Übertragung fehlgeschlagen. Verbindung und Datei prüfen, dann erneut versuchen.":
+    "Sync failed. Check the connection and the file, then try again.",
+  "Der Abgleich mit Garmin ist fehlgeschlagen. Unklare Übertragungen bleiben unverändert.":
+    "Checking Garmin failed. Unclear uploads remain unchanged.",
   "Die Überwachung ist gestört. RideRelay versucht es erneut.":
     "Watching is disrupted. RideRelay will try again.",
   "Diese Aktivität wurde bereits erkannt.":

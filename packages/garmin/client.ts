@@ -356,7 +356,6 @@ export class GarminClient implements GarminAdapter {
     bytes: Uint8Array,
     filename: string,
   ): Promise<{ duplicate: boolean; activityId: string | null }> {
-    const tokens = await this.#tokens();
     const body = new FormData();
     body.set(
       "file",
@@ -366,14 +365,20 @@ export class GarminClient implements GarminAdapter {
         { type: "application/octet-stream" },
       ),
     );
-    const response = await this.#request(`${API}/upload-service/upload`, {
-      method: "POST",
-      headers: {
-        ...MOBILE_HEADERS,
-        authorization: `Bearer ${tokens.accessToken}`,
-      },
-      body,
-    }, true);
+    const request = async (force = false) => {
+      const tokens = await this.#tokens(force);
+      return this.#request(`${API}/upload-service/upload`, {
+        method: "POST",
+        headers: {
+          ...MOBILE_HEADERS,
+          authorization: `Bearer ${tokens.accessToken}`,
+        },
+        body,
+      }, true);
+    };
+    let response = await request();
+    // Unauthorized means the file was not accepted, so sending it again is safe.
+    if (response.status === 401) response = await request(true);
     if (response.status === 409) return { duplicate: true, activityId: null };
     // A server error may follow a committed upload. Never blindly repeat a write.
     if (response.status >= 500 || response.status === 408) throw uncertain();

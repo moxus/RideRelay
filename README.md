@@ -65,8 +65,9 @@ toggle.
 
 File hashes and activity identity prevent duplicate discovery. Atomic SQLite
 claims prevent the CLI and desktop app from uploading the same ride
-concurrently. Known temporary failures may be retried a limited number of times.
-An interrupted or unconfirmed upload remains **uncertain** until checked against
+concurrently. Sign-in, network and rate-limit failures do not count against a
+ride: it stays ready and is synced once Garmin is available again. An
+interrupted or unconfirmed upload remains **uncertain** until checked against
 Garmin and is never automatically uploaded again. After a process stops
 unexpectedly, an unfinished upload is marked uncertain once its ten-minute claim
 expires.

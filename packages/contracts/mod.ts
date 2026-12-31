@@ -55,6 +55,11 @@ export interface GarminAdapter {
   ): Promise<void>;
   profile(): Promise<{ displayName: string }>;
   logout(): Promise<void>;
+  /**
+   * Rejects with `definite: true` when the file was certainly not accepted and
+   * additionally `account: true` when sign-in, network or quota is the cause.
+   * Every other rejection counts as an unknown outcome. Messages are public.
+   */
   upload(
     bytes: Uint8Array,
     filename: string,

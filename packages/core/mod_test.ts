@@ -381,3 +381,123 @@ Deno.test("file still being written is awaited; an abandoned one is reported as 
       1,
     );
   }));
+
+const failure = (flags: Record<string, boolean>, message = "Ursache.") =>
+  Object.assign(new Error(message), flags);
+async function rejection(work: () => Promise<unknown>): Promise<string> {
+  try {
+    await work();
+  } catch (e) {
+    return (e as Error).message;
+  }
+  throw new Error("Expected rejection");
+}
+
+Deno.test("account and network failures stop the run and leave rides untouched", async () => {
+  let uploads = 0;
+  let broken = true;
+  const garmin = mock(() => {
+    uploads++;
+    return broken
+      ? Promise.reject(failure({ definite: true, account: true }))
+      : Promise.resolve({ duplicate: false, activityId: "46" });
+  });
+  await withService(garmin, async (service, source) => {
+    for (const day of [10, 11, 12]) {
+      await Deno.writeFile(join(source, `${day}.fit`), ride(day));
+    }
+    await service.scan();
+    for (let i = 0; i < 4; i++) {
+      equal(await rejection(() => service.sync()), "Ursache.");
+    }
+    equal(uploads, 4);
+    const { activities } = await service.snapshot();
+    equal(activities.map((a) => [a.status, a.attempts, a.error]), [
+      ["ready", 0, null],
+      ["ready", 0, null],
+      ["ready", 0, null],
+    ]);
+    broken = false;
+    equal((await service.sync()).map((a) => a.status), [
+      "synced",
+      "synced",
+      "synced",
+    ]);
+  });
+});
+
+Deno.test("watch reports account failures, waits before retrying and resumes after sign-in", async () => {
+  let uploads = 0;
+  let connected = true;
+  let broken = true;
+  const garmin = mock(() => {
+    uploads++;
+    return broken
+      ? Promise.reject(failure({ definite: true, account: true }))
+      : Promise.resolve({ duplicate: false, activityId: "47" });
+  });
+  garmin.connected = () => Promise.resolve(connected);
+  await withService(garmin, async (service, source) => {
+    await service.saveSettings({ autoSync: true });
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    const controller = new AbortController();
+    const watching = service.watch(controller.signal);
+    try {
+      await until(async () => (await service.snapshot()).problems.length === 1);
+      equal((await service.snapshot()).problems[0].message, "Ursache.");
+      await new Promise((r) => setTimeout(r, 2500));
+      equal(uploads, 1);
+      connected = false;
+      await until(async () =>
+        (await service.snapshot()).problems[0]?.message.startsWith(
+          "Garmin-Anmeldung erforderlich",
+        )
+      );
+      broken = false;
+      connected = true;
+      await until(async () =>
+        (await service.snapshot()).activities[0].status === "synced"
+      );
+      await until(async () => (await service.snapshot()).problems.length === 0);
+      equal(uploads, 2);
+    } finally {
+      controller.abort();
+      await watching;
+    }
+  });
+});
+
+Deno.test("definite rejection keeps its cause and does not stop other rides", async () => {
+  let uploads = 0;
+  const garmin = mock(() =>
+    ++uploads === 1
+      ? Promise.reject(failure({ definite: true }, "Abgelehnt."))
+      : Promise.resolve({ duplicate: false, activityId: "48" })
+  );
+  await withService(garmin, async (service, source) => {
+    await Deno.writeFile(join(source, "a.fit"), ride(10));
+    await Deno.writeFile(join(source, "b.fit"), ride(11));
+    await service.scan();
+    const rows = await service.sync();
+    equal(rows.map((a) => a.status).sort(), ["failed", "synced"]);
+    equal(rows.find((a) => a.status === "failed")!.error, "Abgelehnt.");
+  });
+});
+
+Deno.test("failed reconciliation differs from finding nothing", async () => {
+  const garmin = mock(() => Promise.reject(new Error("lost response")));
+  garmin.findActivity = () => Promise.resolve(null);
+  await withService(garmin, async (service, source) => {
+    await Deno.writeFile(join(source, "ride.fit"), ride(10));
+    await service.scan();
+    await service.sync();
+    equal((await service.snapshot()).problems, []);
+    garmin.findActivity = () => Promise.reject(failure({ account: true }));
+    equal((await service.reconcile())[0].status, "uncertain");
+    const { problems } = await service.snapshot();
+    equal(problems.map((p) => p.detail), ["Ursache."]);
+    garmin.findActivity = () => Promise.resolve(null);
+    await service.reconcile();
+    equal((await service.snapshot()).problems, []);
+  });
+});
