@@ -8,6 +8,8 @@ import { openExternal, pickFolder } from "../shared/native.ts";
 export function createHandler(
   service: SyncService,
   garmin: GarminAdapter,
+  /** Only the app's own interface knows this key; every API call needs it. */
+  accessKey: string,
   opts: {
     publicDir?: URL;
     pickFolder?: typeof pickFolder;
@@ -43,10 +45,16 @@ export function createHandler(
     ) return json({ ok: false, error: "Unzulässiger Host." }, 403);
     if (url.pathname.startsWith("/api/")) {
       const origin = req.headers.get("origin");
-      if (
-        req.headers.get("X-RideRelay") !== "1" ||
-        origin && origin !== url.origin
-      ) return json({ ok: false, error: "Unzulässiger Zugriff." }, 403);
+      if (origin && origin !== url.origin) {
+        return json({ ok: false, error: "Unzulässiger Zugriff." }, 403);
+      }
+      if (req.headers.get("X-RideRelay") !== accessKey) {
+        return json({
+          ok: false,
+          error:
+            "Bitte RideRelay über die Adresse öffnen, die beim Start im Terminal angezeigt wurde.",
+        }, 403);
+      }
       try {
         if (req.method === "GET" && url.pathname === "/api/state") {
           return json(await service.snapshot());
@@ -161,7 +169,7 @@ export function createHandler(
                 };
               }
             });
-            data = { mfaRequired: false };
+            data = {};
             break;
           }
           case "/api/mfa":

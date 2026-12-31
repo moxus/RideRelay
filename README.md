@@ -19,7 +19,7 @@ To run from source, install Deno 2.9.7 or a compatible version. On macOS:
 `brew install deno`.
 
 ```sh
-deno task preview          # isolated sample data at http://127.0.0.1:4187
+deno task preview          # isolated sample data in the browser
 deno task desktop          # use real local data in the browser
 deno task cli --help
 deno task cli login        # hidden password and MFA prompts in the terminal
@@ -27,10 +27,14 @@ deno task cli reconcile    # check uncertain uploads against Garmin; no uploads
 deno task cli scan         # discover and back up original files; no uploads
 deno task cli sync --dry-run
 deno task cli sync         # upload all ready activities
-deno task cli watch        # sync new rides until Ctrl+C
+deno task cli watch        # sync all ready and new rides until Ctrl+C
 ```
 
-The demo uses sample data and never uploads rides to Garmin.
+`preview` and `desktop` print the address to open. It contains a key that
+changes with every start; the interface does not work without it.
+
+The demo uses sample data and never uploads rides to Garmin. It refuses a
+`--data-dir` that already holds real settings or history.
 
 ```sh
 deno task cli settings --source /absolute/MyWhoosh/folder --backup /absolute/backup/folder
@@ -41,7 +45,8 @@ deno task build:desktop    # dist/RideRelay.app on macOS
 `deno desktop` is experimental. The browser version uses the same local server
 as the native app. Automatic desktop sync runs only while the app is open. The
 CLI `watch` command uses the same loop but syncs independently of the desktop
-app's automatic sync toggle.
+app's automatic sync toggle. Both upload every ride that is ready, including
+earlier ones. Stopping them lets the current upload finish and starts no other.
 
 ## Data and dependencies
 
@@ -89,11 +94,12 @@ deno task fmt --check
 
 The workspace contains `packages/core`, `packages/garmin`, `packages/contracts`,
 `apps/shared`, `apps/cli` and `apps/desktop`. The API listens on loopback only
-and uses origin/host checks and a custom request header to block requests from
-other websites. FFI access is required for the native credential store. Desktop
-helpers use subprocesses for folder selection and for opening files and links.
-Notifications use the desktop runtime and ask for permission the first time one
-is shown; they are not available when running from source in the browser.
+and requires a random key for each start, which the app hands to its own window
+inside the process. Origin and host checks additionally block other websites.
+FFI access is required for the native credential store. Desktop helpers use
+subprocesses for folder selection and for opening files and links. Notifications
+use the desktop runtime and ask for permission the first time one is shown; they
+are not available when running from source in the browser.
 
 Automated tests cover FIT parsing, backups, persistence, deduplication,
 concurrent uploads, Garmin authentication and error handling, local API access
@@ -126,7 +132,8 @@ folder in Settings if the default location does not match your installation.
 ## GitHub builds and releases
 
 GitHub Actions checks every push and pull request using Deno 2.9.7 on macOS and
-Windows, then builds the CLI and desktop packages. The Windows job also checks
+Windows, then builds the CLI and desktop packages. Both jobs open a desktop
+window to check that it reaches the local API. The Windows job also checks
 Credential Manager with disposable synthetic data. Builds do not require Garmin
 credentials.
 

@@ -4,6 +4,7 @@ import type {
   GarminAdapter,
   SyncService,
 } from "../../packages/contracts/mod.ts";
+const key = "synthetic-key";
 const assert = (ok: unknown) => {
   if (!ok) throw new Error("Assertion failed");
 };
@@ -17,7 +18,7 @@ Deno.test("local API blocks foreign origins and validates requests before mutati
     snapshot: () => Promise.resolve({ demo: true }),
     reconcile: () => Promise.resolve([]),
   } as unknown as SyncService;
-  const handler = createHandler(service, {} as GarminAdapter);
+  const handler = createHandler(service, {} as GarminAdapter, key);
   const req = (
     headers: Record<string, string>,
     url = "http://127.0.0.1:4187/api/scan",
@@ -26,10 +27,16 @@ Deno.test("local API blocks foreign origins and validates requests before mutati
   assert(
     (await handler(req({ "content-type": "application/json" }))).status === 403,
   );
+  // The header alone proves nothing: any local process can send it.
+  assert(
+    (await handler(
+      req({ "X-RideRelay": "1", "content-type": "application/json" }),
+    )).status === 403,
+  );
   assert(
     (await handler(
       req({
-        "X-RideRelay": "1",
+        "X-RideRelay": key,
         "content-type": "application/json",
         origin: "https://evil.example",
       }),
@@ -38,7 +45,7 @@ Deno.test("local API blocks foreign origins and validates requests before mutati
   assert(
     (await handler(
       req(
-        { "X-RideRelay": "1", "content-type": "application/json" },
+        { "X-RideRelay": key, "content-type": "application/json" },
         "http://evil.example/api/scan",
       ),
     )).status === 403,
@@ -46,14 +53,14 @@ Deno.test("local API blocks foreign origins and validates requests before mutati
   assert(calls === 0);
   assert(
     (await handler(
-      req({ "X-RideRelay": "1", "content-type": "application/json" }),
+      req({ "X-RideRelay": key, "content-type": "application/json" }),
     )).status === 200,
   );
   assert(calls === 1);
   assert(
     (await handler(
       req(
-        { "X-RideRelay": "1", "content-type": "application/json" },
+        { "X-RideRelay": key, "content-type": "application/json" },
         undefined,
         "x".repeat(17000),
       ),
@@ -67,12 +74,12 @@ Deno.test("login exposes only status and accepts MFA via separate request", asyn
       code = await mfa();
     },
   } as unknown as GarminAdapter;
-  const handler = createHandler({} as SyncService, garmin);
+  const handler = createHandler({} as SyncService, garmin, key);
   const post = async (action: string, body: unknown = {}) =>
     (await handler(
       new Request(`http://127.0.0.1:4187/api/${action}`, {
         method: "POST",
-        headers: { "X-RideRelay": "1", "content-type": "application/json" },
+        headers: { "X-RideRelay": key, "content-type": "application/json" },
         body: JSON.stringify(body),
       }),
     )).json();
@@ -91,7 +98,7 @@ Deno.test("login exposes only status and accepts MFA via separate request", asyn
 });
 
 Deno.test("browser receives the shared catalog as JavaScript", async () => {
-  const handler = createHandler({} as SyncService, {} as GarminAdapter);
+  const handler = createHandler({} as SyncService, {} as GarminAdapter, key);
   const response = await handler(new Request("http://127.0.0.1:4187/i18n.js"));
   assert(response.status === 200);
   assert(response.headers.get("content-type") === "text/javascript");
@@ -107,7 +114,7 @@ Deno.test("static files never resolve outside the public folder", async () => {
     await Deno.writeTextFile(`${dir}/outside.txt`, "private");
     await Deno.writeTextFile(`${dir}/public-other/outside.txt`, "private");
     const publicDir = new URL("public/", pathToFileURL(`${dir}/`));
-    const handler = createHandler({} as SyncService, {} as GarminAdapter, {
+    const handler = createHandler({} as SyncService, {} as GarminAdapter, key, {
       publicDir,
     });
     const root = "http://127.0.0.1:4187";
@@ -135,7 +142,7 @@ Deno.test("static files never resolve outside the public folder", async () => {
 });
 
 Deno.test("static requests naming another host never reach the filesystem", async () => {
-  const handler = createHandler({} as SyncService, {} as GarminAdapter);
+  const handler = createHandler({} as SyncService, {} as GarminAdapter, key);
   const readFile = Deno.readFile;
   const reads: string[] = [];
   Deno.readFile = (path) => {
@@ -162,12 +169,12 @@ Deno.test("resending an uncertain upload needs an explicit boolean", async () =>
       return Promise.resolve([]);
     },
   } as unknown as SyncService;
-  const handler = createHandler(service, {} as GarminAdapter);
+  const handler = createHandler(service, {} as GarminAdapter, key);
   const sync = (body: unknown) =>
     handler(
       new Request("http://127.0.0.1:4187/api/sync", {
         method: "POST",
-        headers: { "X-RideRelay": "1", "content-type": "application/json" },
+        headers: { "X-RideRelay": key, "content-type": "application/json" },
         body: JSON.stringify(body),
       }),
     );
@@ -181,4 +188,15 @@ Deno.test("resending an uncertain upload needs an explicit boolean", async () =>
         resendUncertain: true,
       }]]),
   );
+});
+
+Deno.test("the access key is never part of anything served", async () => {
+  const handler = createHandler({} as SyncService, {} as GarminAdapter, key);
+  const root = "http://127.0.0.1:4187";
+  for (const path of ["/", "/app.js", "/state.js", "/api/state"]) {
+    const response = await handler(new Request(root + path));
+    assert(response.status === (path === "/api/state" ? 403 : 200));
+    assert(!(await response.text()).includes(key));
+    assert(![...response.headers.values()].some((v) => v.includes(key)));
+  }
 });

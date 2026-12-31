@@ -23,14 +23,15 @@ Deno.test("status errors keep the reason given by the server", async () => {
   for (const [request, expected] of cases) {
     let message = "";
     try {
-      await loadState(request);
+      await loadState("", request);
     } catch (e) {
       message = (e as Error).message;
     }
     if (message !== expected) throw new Error(`${message} !== ${expected}`);
   }
-  const state = await loadState(() =>
-    Promise.resolve(Response.json({ demo: true }))
+  const state = await loadState(
+    "",
+    () => Promise.resolve(Response.json({ demo: true })),
   );
   if (!state.demo) throw new Error("State missing");
 });

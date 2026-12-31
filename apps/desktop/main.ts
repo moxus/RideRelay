@@ -4,6 +4,7 @@ import { parseArguments } from "../shared/arguments.ts";
 import { notify } from "../shared/native.ts";
 import { createNotifier } from "./notifications.ts";
 import { createHandler } from "./server.ts";
+import { shareWithWindow } from "./window.ts";
 
 const { options } = parseArguments(Deno.args);
 const port = Number(options.port ?? 4187);
@@ -17,11 +18,17 @@ const { garmin, service } = await createApplication({
   dataDir: options["data-dir"] as string | undefined,
 });
 const controller = new AbortController();
+const accessKey = crypto.randomUUID();
+const hasWindow = shareWithWindow(accessKey);
 const server = Deno.serve({
   hostname: "127.0.0.1",
   port,
   signal: controller.signal,
-}, createHandler(service, garmin));
+  onListen: ({ hostname, port }) => {
+    if (hasWindow) return;
+    console.log(`RideRelay: http://${hostname}:${port}/#key=${accessKey}`);
+  },
+}, createHandler(service, garmin, accessKey));
 const watching = service.watch(controller.signal);
 const announce = createNotifier(notify);
 let notifying = false;

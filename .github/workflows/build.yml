@@ -36,6 +36,14 @@ jobs:
       - name: Verify compiled CLI with synthetic data
         shell: bash
         run: ./dist/riderelay status --demo --data-dir "$RUNNER_TEMP/riderelay-smoke" --json
+      - run: deno task build:window-smoke
+      - name: Verify that the desktop window reaches the local API
+        shell: bash
+        run: |
+          app=$(find dist/window-smoke -type f \( -name "laufey_webview" -o -name "*.exe" \) | head -n 1)
+          "$app" "$RUNNER_TEMP/window-smoke.txt" || true
+          cat "$RUNNER_TEMP/window-smoke.txt"
+          grep -qx ok "$RUNNER_TEMP/window-smoke.txt"
       - run: deno task ${{ matrix.package }}
       - name: Prepare download and checksum
         run: deno run --allow-read=dist --allow-write=dist scripts/release_assets.ts "${{ matrix.installer }}" "${{ matrix.platform }}"

@@ -1,1 +1,5 @@
-{ "name": "@riderelay/desktop", "exports": "./main.ts" }
+{
+  "name": "@riderelay/desktop",
+  "exports": "./main.ts",
+  "imports": { "/i18n.js": "../shared/i18n.js" }
+}

@@ -128,9 +128,6 @@ export const english = {
   "Bei Problemen informieren": "Notify me about problems",
   "Alle bereiten Fahrten automatisch übertragen, während RideRelay läuft":
     "Sync all ready rides automatically while RideRelay is running",
-  "Automatischer Sync, während RideRelay läuft":
-    "Sync automatically while RideRelay is running",
-  "Während RideRelay läuft": "While RideRelay is running",
   "Originaldateien bleiben erhalten.": "Original files are preserved.",
   "Schalter werden automatisch gespeichert.":
     "Changes are saved automatically.",

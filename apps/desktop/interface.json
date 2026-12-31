@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "checkJs": true,
+    "noImplicitAny": false,
+    "useUnknownInCatchVariables": false,
+    "lib": ["dom", "dom.iterable", "deno.ns"]
+  },
+  "imports": { "/i18n.js": "../shared/i18n.js" }
+}

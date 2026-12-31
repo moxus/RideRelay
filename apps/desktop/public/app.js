@@ -1,16 +1,22 @@
 import {
+  isUnusable,
   localeFor,
   problemText,
   resolveLanguage,
   statusMessage,
   translate,
 } from "/i18n.js";
-import { loadState } from "/state.js";
+import { accessKey, loadState } from "./state.js";
+const key = await accessKey();
+/** @returns {any} */
 const $ = (selector) => document.querySelector(selector);
+/** @returns {NodeListOf<HTMLElement>} */
+const all = (selector) => document.querySelectorAll(selector);
 const content = $("#content");
 const details = $("#details");
 const login = $("#login");
-let state = null;
+/** @type {import("../../../packages/contracts/mod.ts").Snapshot} */
+let state;
 let page = "activities";
 let selectedId = null;
 let pending = false;
@@ -24,6 +30,8 @@ let returnFocus = null;
 let confirmResend = false;
 let actionError = "";
 let lastDetails = "";
+/** Folder paths that were typed but not saved yet. */
+const drafts = {};
 let language = resolveLanguage("auto", navigator.language);
 let number = new Intl.NumberFormat(localeFor(language), {
   maximumFractionDigits: 2,
@@ -61,25 +69,30 @@ const duration = (seconds) => {
 };
 function localizeShell() {
   document.documentElement.lang = language;
-  document.querySelectorAll("[data-i18n]").forEach((element) => {
+  all("[data-i18n]").forEach((element) => {
     element.textContent = t(element.dataset.i18n);
   });
-  document.querySelectorAll("[data-i18n-label]").forEach((element) => {
+  all("[data-i18n-label]").forEach((element) => {
     element.setAttribute("aria-label", t(element.dataset.i18nLabel));
   });
+  showToday();
+}
+function showToday() {
+  const now = new Date();
   $("#today").textContent = new Intl.DateTimeFormat(localeFor(language), {
     weekday: "long",
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(new Date());
-  $("#today").dateTime = new Date().toISOString().slice(0, 10);
+  }).format(now);
+  // The Swedish format is the local date as YYYY-MM-DD.
+  $("#today").dateTime = now.toLocaleDateString("sv");
 }
 localizeShell();
 async function api(action, params = {}) {
   const response = await fetch(`/api/${action}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-RideRelay": "1" },
+    headers: { "Content-Type": "application/json", "X-RideRelay": key },
     body: JSON.stringify(params),
   });
   const result = await response.json();
@@ -109,8 +122,9 @@ function showProblems(problems) {
   $("#problems").hidden = !text;
 }
 async function refresh() {
+  showToday();
   try {
-    state = await loadState();
+    state = await loadState(key);
   } catch (error) {
     showProblems([{ message: error.message, detail: null }]);
     return;
@@ -137,7 +151,7 @@ async function refresh() {
     // Do not replace path fields while the user is editing a setting.
     if (
       !(page === "settings" && content.contains(document.activeElement) &&
-        document.activeElement.matches('input[type="text"]'))
+        document.activeElement?.matches('input[type="text"]'))
     ) {
       lastRender = signature;
       render();
@@ -163,6 +177,16 @@ async function run(action, params = {}, success = "") {
     await refresh();
     render();
   }
+}
+async function saveFolder(kind, path) {
+  const saved = await run(
+    "settings",
+    { settings: { [kind]: path } },
+    t("Ordner gespeichert."),
+  );
+  if (!saved) return;
+  delete drafts[kind];
+  render();
 }
 function status(activity) {
   const local = activity.status === "duplicate" && !activity.syncedAt;
@@ -210,7 +234,7 @@ function connection() {
 }
 function renderActivities() {
   const activities = [...state.activities].sort((a, b) =>
-    new Date(b.startedAt) - new Date(a.startedAt)
+    Date.parse(b.startedAt) - Date.parse(a.startedAt)
   );
   const ready = activities.filter((a) => a.status === "ready");
   const syncing = activities.find((a) => a.status === "syncing");
@@ -310,7 +334,7 @@ function folder(kind, title, description) {
   }<div><h2>${title}</h2><p>${description}</p><form data-folder-form="${kind}" class="folder-control"><label class="folder-path" for="${kind}">${
     icon("folder")
   }<input type="text" id="${kind}" name="path" value="${
-    escape(state.settings[kind])
+    escape(drafts[kind] ?? state.settings[kind])
   }" placeholder="${
     t("Ordnerpfad eingeben")
   }" aria-label="${title}" required></label><button class="secondary" type="button" data-folder="${kind}" ${
@@ -383,7 +407,10 @@ function renderSettings() {
     [["notifySuccess", t("Bei erfolgreichem Sync informieren")], [
       "notifyFailure",
       t("Bei Problemen informieren"),
-    ], ["autoSync", t("Automatischer Sync, während RideRelay läuft")]].map((
+    ], [
+      "autoSync",
+      t("Alle bereiten Fahrten automatisch übertragen, während RideRelay läuft"),
+    ]].map((
       [key, label],
     ) =>
       `<label class="toggle-row" for="setting-${key}"><span>${label}</span><input type="checkbox" role="switch" id="setting-${key}" data-setting="${key}" ${
@@ -396,6 +423,7 @@ function render() {
   if (!state) return;
   const markup = page === "activities" ? renderActivities() : renderSettings();
   if (markup !== lastMarkup) {
+    /** @type {any} */
     const active = content.contains(document.activeElement)
       ? document.activeElement
       : null;
@@ -416,7 +444,7 @@ function render() {
   $("#footnote").textContent = page === "activities"
     ? t("Originaldateien bleiben erhalten.")
     : t("Schalter werden automatisch gespeichert.");
-  document.querySelectorAll("nav [data-page]").forEach((button) => {
+  all("nav [data-page]").forEach((button) => {
     if (button.dataset.page === page) {
       button.setAttribute("aria-current", "page");
     } else button.removeAttribute("aria-current");
@@ -465,7 +493,7 @@ function renderDetails() {
         ? `<dt>${t("Garmin-Aktivitäts-ID")}</dt><dd>${escape(a.garminId)}</dd>`
         : ""
     }</dl><div class="actions">${
-      ["ready", "failed"].includes(a.status)
+      ["ready", "failed"].includes(a.status) && !isUnusable(a)
         ? `<button class="primary" data-action="sync" data-id="${
           escape(a.id)
         }" ${pending || !state.connected ? "disabled" : ""}>${
@@ -524,7 +552,7 @@ async function openLogin() {
   await authCancellation;
   await pollAuth();
 }
-document.addEventListener("click", async (event) => {
+document.addEventListener("click", async (/** @type {any} */ event) => {
   const button = event.target.closest("button");
   if (!button) return;
   if (button.dataset.page) {
@@ -552,11 +580,7 @@ document.addEventListener("click", async (event) => {
     const kind = button.dataset.folder;
     const result = await run("pickFolder");
     if (result?.path) {
-      await run(
-        "settings",
-        { settings: { [kind]: result.path } },
-        t("Ordner gespeichert."),
-      );
+      await saveFolder(kind, result.path);
     }
   } else if (button.dataset.action) {
     const action = button.dataset.action;
@@ -564,12 +588,10 @@ document.addEventListener("click", async (event) => {
       ? t("Die Verbindung zu Garmin funktioniert.")
       : action === "logout"
       ? t("Von Garmin abgemeldet.")
-      : action === "scan"
-      ? t("Ordner durchsucht.")
       : "";
     const resend = button.hasAttribute("data-resend");
     if (resend) confirmResend = false;
-    await run(
+    const result = await run(
       action,
       {
         ...(button.dataset.id ? { id: button.dataset.id } : {}),
@@ -577,9 +599,18 @@ document.addEventListener("click", async (event) => {
       },
       message,
     );
+    if (action !== "scan" || !result) return;
+    if (state.sourceExists) notice(t("Ordner durchsucht."));
+    else if (!state.problems.some((problem) => problem.unreadable)) {
+      notice(t("Der MyWhoosh-Ordner wurde nicht gefunden."), true);
+    }
   }
 });
-document.addEventListener("change", async (event) => {
+document.addEventListener("input", (/** @type {any} */ event) => {
+  const form = event.target.closest("[data-folder-form]");
+  if (form) drafts[form.dataset.folderForm] = event.target.value;
+});
+document.addEventListener("change", async (/** @type {any} */ event) => {
   if (event.target.id === "language") {
     await run("settings", { settings: { language: event.target.value } });
     $("#language").focus();
@@ -596,17 +627,13 @@ document.addEventListener("change", async (event) => {
     );
   }
 });
-document.addEventListener("submit", async (event) => {
+document.addEventListener("submit", async (/** @type {any} */ event) => {
   if (!event.target.dataset.folderForm) return;
   event.preventDefault();
   const kind = event.target.dataset.folderForm;
-  const path = new FormData(event.target).get("path").trim();
+  const path = event.target.elements.path.value.trim();
   if (path) {
-    await run(
-      "settings",
-      { settings: { [kind]: path } },
-      t("Ordner gespeichert."),
-    );
+    await saveFolder(kind, path);
   }
 });
 for (const dialog of [details, login]) {
